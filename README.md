@@ -1,4 +1,6 @@
-# Technical Director 6.15.10
+# Technical Director 6.15.11
+
+Victor distinguishes a current planning conflict from a future concern and carries evidence checks into the responsible work. [Release notes](releases/6.15.11.md)
 
 Ordinary assignments use the agent runtime. A deployment or an exact-candidate test can request its own Office VM. The reviewed `compute.start.v1` capability lets that task resume a retained workspace with its existing disk.
 

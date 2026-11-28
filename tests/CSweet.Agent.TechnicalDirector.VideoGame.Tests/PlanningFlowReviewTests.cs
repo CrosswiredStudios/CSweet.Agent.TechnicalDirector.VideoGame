@@ -14,7 +14,7 @@ public sealed partial class ProgressivePlanningTests
         var scope = Scope();
         scope = scope with { Plan = scope.Plan with { OpenFeasibilityDecisions = ["Choose an implementation parameter.", "Resolve idle direction."] } };
         var cycle = Cycle(); var directions = new string('d', 64);
-        string[] managerDirections = ["Keep the idle treatment quiet within accepted scope."];
+        string[] managerDirections = [amendment ? "Remove the approved idle treatment from scope." : "Keep the idle treatment quiet within accepted scope."];
         var reviewed = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(managerDirections)));
         var key = SpecialistAgent.ProgressiveScopeKey(cycle, directions);
         var digest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(scope)));
@@ -23,9 +23,8 @@ public sealed partial class ProgressivePlanningTests
             Guid.NewGuid(), JsonSerializer.SerializeToElement(scope), 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow) };
         var runtime = StateRuntime(states); var client = new Client();
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.PlanningQuestionAssessment([
-            new(0, "delegated", "game-engineer", "Accepted implementation task."),
-            new(1, amendment ? "authority" : "resolved", "video-game-director", "Bound manager direction.")], amendment,
-            amendment ? "Direction requires different scope." : "No scope amendment needed."), Web));
+            new(0, "follow-up", "Measure the implementation parameter.", [0], [1], "Record a measurement in the spike."),
+            new(1, amendment ? "conflict" : "resolved", "Bound manager direction.", amendment ? [0, 2] : [2], [1])]), Web));
         var request = new SpecialistAgent.ProgressivePlanningRequest("Direction", directions, key, digest, ReviewDirectionsDigest: reviewed, ManagerDirections: managerDirections);
         var result = await new SpecialistAgent().GenerateProgressivePlanningAsync(runtime.CreateContext(), client,
             [new(ChatRole.User, "Authenticated direction: keep the idle treatment within accepted scope.")],
@@ -38,10 +37,11 @@ public sealed partial class ProgressivePlanningTests
                 IReadOnlyList<CSweet.Agent.SDK.VideoGame.Contracts.GameProposedWorkItemV1>>()));
             Assert.Equal(digest, payload.GetProperty("progressivePlanning").GetProperty("outlineDigest").GetString());
             Assert.Equal(0, payload.GetProperty("progressivePlanning").GetProperty("reviewedAuthorityQuestions").GetArrayLength());
-            var follow = (Task<IReadOnlyList<ChatMessage>>)typeof(SpecialistAgent).GetMethod("ApplyRetainedPlanningDirectionAsync",
+            Assert.Single(payload.GetProperty("progressivePlanning").GetProperty("planningFollowUps").EnumerateArray());
+            var follow = (Task<(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Directions)>)typeof(SpecialistAgent).GetMethod("ApplyRetainedPlanningDirectionAsync",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(new SpecialistAgent(),
                 [key, digest, request with { Phase = "Story", ManagerDirections = null }, runtime.CreateContext(), Array.Empty<ChatMessage>(), CancellationToken.None])!;
-            Assert.Contains(managerDirections[0], string.Join("\n", (await follow).Select(x => x.Text)));
+            Assert.Contains(managerDirections[0], string.Join("\n", (await follow).Messages.Select(x => x.Text)));
 
         }
         await new SpecialistAgent().GenerateProgressivePlanningAsync(runtime.CreateContext(), client, [],
@@ -53,13 +53,13 @@ public sealed partial class ProgressivePlanningTests
     [InlineData("duplicate")] [InlineData("missing")] [InlineData("unknown-kind")] [InlineData("no-evidence")]
     public void Question_classification_requires_exact_coverage_and_evidenced_ownership(string scenario)
     {
-        var first = new SpecialistAgent.PlanningQuestionDisposition(0, "delegated", "game-engineer", "Accepted task.");
+        var first = new SpecialistAgent.PlanningQuestionDisposition(0, "follow-up", "Accepted task.", [0], [0], "Record the observation.");
         var second = first with { Index = 1 };
         var questions = scenario switch {
             "duplicate" => new[] { first, first }, "missing" => new[] { first },
             "unknown-kind" => new[] { first, second with { Disposition = "approved" } },
             _ => new[] { first, second with { Reason = "" } } };
-        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateQuestionAssessment(new(questions, false, "Review"), 2));
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateQuestionAssessment(new(questions), 2, 1, 2, 1));
     }
 }
 
