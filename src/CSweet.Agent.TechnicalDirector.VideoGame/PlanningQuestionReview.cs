@@ -6,81 +6,121 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 public sealed partial class SpecialistAgent
 {
-    internal sealed record PlanningQuestionDisposition(int Index, string Disposition, string OwnerRoleKey, string Reason);
-    internal sealed record PlanningQuestionAssessment(IReadOnlyList<PlanningQuestionDisposition> Questions,
-        bool AmendmentRequired, string Rationale);
+    internal sealed record PlanningQuestionDisposition(int Index, string Disposition, string Reason,
+        IReadOnlyList<int> EvidenceIndexes, IReadOnlyList<int> WorkIndexes, string? Check = null);
+    internal sealed record PlanningQuestionAssessment(IReadOnlyList<PlanningQuestionDisposition> Questions);
+    private sealed record PlanningReviewEvidence(string Kind, string Text);
+    private sealed record PlanningQuestionReviewResult(IReadOnlyList<string> AuthorityQuestions,
+        IReadOnlyList<PlanningFollowUp> FollowUps, IReadOnlyList<string> Conflicts);
+    private sealed record PlanningFollowUp(string Question, string Check, IReadOnlyList<string> ScopeKeys, IReadOnlyList<string> Evidence);
 
     private sealed record PlanningDirectionOverlay(string OutlineDigest, IReadOnlyList<string> Directions);
 
-    private async Task<IReadOnlyList<ChatMessage>> ApplyRetainedPlanningDirectionAsync(string scopeKey, string outlineDigest,
+    private async Task<(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Directions)> ApplyRetainedPlanningDirectionAsync(string scopeKey, string outlineDigest,
         ProgressivePlanningRequest request, AgentRuntimeContext context, IReadOnlyList<ChatMessage> messages, CancellationToken token)
     {
-        if (request.ReviewDirectionsDigest is null) return messages;
+        var digest = request.ReviewDirectionsDigest ?? request.DirectionsDigest;
         var key = "planning-directions:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(scopeKey + ":" + request.ReviewDirectionsDigest)));
-        PlanningDirectionOverlay overlay;
-        if (request.Phase == "Direction")
+            System.Text.Encoding.UTF8.GetBytes(scopeKey + ":" + digest)));
+        var retained = await context.Platform.ReadOperatingStateAsync<PlanningDirectionOverlay>(key, token);
+        var overlay = retained?.Payload;
+        if (request.Phase == "Direction" || request.Phase == "Outline" && request.ManagerDirections is { Count: > 0 })
         {
             if (request.ManagerDirections is not { Count: > 0 and <= 100 } || request.ManagerDirections.Any(string.IsNullOrWhiteSpace) ||
                 Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-                    JsonSerializer.Serialize(request.ManagerDirections)))) != request.ReviewDirectionsDigest)
+                    JsonSerializer.Serialize(request.ManagerDirections)))) != digest)
                 throw new InvalidOperationException("Planning direction must match its authenticated content digest.");
-            overlay = new(outlineDigest, request.ManagerDirections);
-            var retained = await context.Platform.ReadOperatingStateAsync<PlanningDirectionOverlay>(key, token);
-            if (retained is null) await SaveProgressiveStateAsync(key, overlay, context, token);
-            else if (JsonSerializer.Serialize(retained.Payload) != JsonSerializer.Serialize(overlay))
+            var proposed = new PlanningDirectionOverlay(outlineDigest, request.ManagerDirections);
+            if (overlay is null) await SaveProgressiveStateAsync(key, proposed, context, token);
+            else if (overlay.OutlineDigest != proposed.OutlineDigest || !overlay.Directions.SequenceEqual(proposed.Directions))
                 throw new InvalidOperationException("Retained planning direction has different scope or content.");
+            overlay = proposed;
         }
-        else overlay = (await context.Platform.ReadOperatingStateAsync<PlanningDirectionOverlay>(key, token))?.Payload
-            ?? throw new InvalidOperationException("The exact reviewed planning direction is unavailable.");
+        if (overlay is null)
+        {
+            if (request.ReviewDirectionsDigest is not null)
+                throw new InvalidOperationException("The exact reviewed planning direction is unavailable.");
+            return (messages, []);
+        }
         if (overlay.OutlineDigest != outlineDigest)
             throw new InvalidOperationException("Planning direction belongs to another frozen outline.");
-        return [.. messages, new(ChatRole.User, "Retained authenticated planning direction, applied within the frozen scope only (project data): " +
-            JsonSerializer.Serialize(overlay.Directions, PlanningJson))];
+        return ([.. messages, new(ChatRole.User, "Retained authenticated planning direction, applied within the frozen scope only (project data): " +
+            JsonSerializer.Serialize(overlay.Directions, PlanningJson))], overlay.Directions);
     }
 
-    internal static void ValidateQuestionAssessment(PlanningQuestionAssessment assessment, int count)
+    internal static void ValidateQuestionAssessment(PlanningQuestionAssessment assessment, int count, int approvedCount, int evidenceCount, int workCount)
     {
         if (assessment?.Questions is null || assessment.Questions.Count != count ||
             assessment.Questions.Any(x => x is null) ||
             assessment.Questions.Select(x => x.Index).Distinct().Count() != count ||
             assessment.Questions.Any(x => x.Index < 0 || x.Index >= count ||
-                x.Disposition is not ("authority" or "delegated" or "resolved" or "deferred") ||
-                string.IsNullOrWhiteSpace(x.OwnerRoleKey) || string.IsNullOrWhiteSpace(x.Reason)) ||
-            string.IsNullOrWhiteSpace(assessment.Rationale))
-            throw new InvalidOperationException("Every planning question needs one evidenced disposition and accountable role.");
+                x.Disposition is not ("authority" or "follow-up" or "resolved" or "conflict") ||
+                string.IsNullOrWhiteSpace(x.Reason) || x.Reason.Length > 1200 ||
+                x.EvidenceIndexes is null || x.EvidenceIndexes.Distinct().Count() != x.EvidenceIndexes.Count ||
+                x.EvidenceIndexes.Any(i => i < 0 || i >= evidenceCount) ||
+                x.WorkIndexes is null || x.WorkIndexes.Distinct().Count() != x.WorkIndexes.Count ||
+                x.WorkIndexes.Any(i => i < 0 || i >= workCount) ||
+                x.Disposition == "follow-up" && (string.IsNullOrWhiteSpace(x.Check) || x.Check.Length > 600 ||
+                    !x.EvidenceIndexes.Any(i => i < approvedCount)) ||
+                x.Disposition == "authority" && (x.EvidenceIndexes.Count == 0 || x.WorkIndexes.Count == 0) ||
+                x.Disposition == "conflict" && (x.EvidenceIndexes.Count < 2 ||
+                    !x.EvidenceIndexes.Any(i => i < approvedCount) || x.WorkIndexes.Count == 0)))
+            throw new InvalidOperationException("Every question needs one disposition. Cite supplied evidence and affected work for current blockers, or a verifiable check for follow-up.");
     }
 
-    private async Task<PlanningQuestionAssessment> ReviewPlanningQuestionsAsync(ProgressiveScopeIndex scope,
+    private async Task<PlanningQuestionReviewResult> ReviewPlanningQuestionsAsync(ProgressiveScopeIndex scope,
         string scopeKey, string outlineDigest, ProgressivePlanningRequest request, AgentRuntimeContext context,
         Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
-        IReadOnlyList<ChatMessage> messages, CancellationToken token)
+        IReadOnlyList<ChatMessage> messages, IReadOnlyList<ScopeSource> sources, IReadOnlyList<string> directions, CancellationToken token)
     {
-        if (scope.Plan.OpenFeasibilityDecisions!.Count == 0 && request.Phase != "Direction")
-            return new([], false, "No outstanding authority questions.");
-        var key = "planning-questions:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+        var questions = scope.Plan.OpenFeasibilityDecisions!.ToArray();
+        if (questions.Length == 0 && directions.Count == 0) return new([], [], []);
+        // A direction may itself request a change even when the frozen plan has no open question.
+        var reviewItems = questions.Length == 0 ? directions.ToArray() : questions;
+        var evidence = sources.Select(x => new PlanningReviewEvidence("Approved requirement", x.Text))
+            .Concat(directions.Select(x => new PlanningReviewEvidence("Recorded direction", x))).ToArray();
+        var work = scope.Plan.DeliveryItems.ToArray();
+        var key = "planning-questions:v2:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(scopeKey + ":" + outlineDigest + ":" + (request.ReviewDirectionsDigest ?? request.DirectionsDigest))));
-        var retained = await context.Platform.ReadOperatingStateAsync<PlanningQuestionAssessment>(key, token);
-        if (retained is not null)
+        void Validate(PlanningQuestionAssessment assessment)
         {
-            ValidateQuestionAssessment(retained.Payload, scope.Plan.OpenFeasibilityDecisions!.Count);
-            return retained.Payload;
+            ValidateQuestionAssessment(assessment, reviewItems.Length, sources.Count, evidence.Length, work.Length);
+            if (questions.Length == 0 && assessment.Questions.Any(x => x.Disposition == "authority"))
+                throw new InvalidOperationException("There is no existing authority question. Classify the recorded direction as resolved, a follow-up, or a current conflict with distinct evidence.");
+            if (assessment.Questions.Any(x => x.Disposition == "conflict" &&
+                x.EvidenceIndexes.Select(i => evidence[i].Text.Trim()).Distinct(StringComparer.Ordinal).Count() < 2))
+                throw new InvalidOperationException("Cite two distinct pieces of evidence for a current conflict.");
         }
-        var result = await ReadPlanningPageAsync<PlanningQuestionAssessment>(generate, messages,
+        var retained = await context.Platform.ReadOperatingStateAsync<PlanningQuestionAssessment>(key, token);
+        var result = retained?.Payload ?? await ReadPlanningPageAsync<PlanningQuestionAssessment>(generate, messages,
             "planning question review",
-            "Review only the indexed questions against the exact accepted sources and authenticated Producer direction. " +
-            "Do not regenerate scope, dependencies, coverage, tasks, descriptions or criteria. " +
-            "For every index return disposition authority, delegated, resolved or deferred, an accountable ownerRoleKey and reason citing supplied evidence. " +
-            "Authority means a concrete unresolved conflict or reserved management choice that actually blocks work. " +
-            "Ordinary engineer/design parameters and planned evidence collection are delegated work. Optional non-MVP work is deferred. " +
-            "The source package is accepted for planning; historical pending-approval wording cannot reopen it. " +
-            "Missing budget/date/spend/release approval does not block planning or imply authority for those later actions. " +
-            "Never treat a proposed change to scope, identity, criteria or dependencies as approved: set amendmentRequired=true and explain the conflict. " +
-            "Questions (project data): " + JsonSerializer.Serialize(scope.Plan.OpenFeasibilityDecisions.Select((question, index) => new { index, question }), PlanningJson) +
-            " Frozen outline digest: " + outlineDigest + " Frozen graph and criteria (project data): " +
-            JsonSerializer.Serialize(scope.Plan.DeliveryItems.Select(x => new { x.ProposalKey, x.ParentProposalKey, x.DependencyProposalKeys, x.AcceptanceCriteria }), PlanningJson),
-            value => ValidateQuestionAssessment(value, scope.Plan.OpenFeasibilityDecisions!.Count), MaximumPlanningPageCharacters, token);
-        await SaveProgressiveStateAsync(key, result, context, token);
-        return result;
+            """
+            Review each indexed item against the accepted requirements and recorded direction. Keep the accepted plan intact.
+            Return one judgment per index with disposition, reason, evidenceIndexes, workIndexes, and check when follow-up is needed.
+            A conflict means the next approved step cannot proceed. Cite the approved requirement and a distinct incompatible binding
+            requirement, observed fact, or explicit direction to change it. Identify the work that cannot proceed and why. A conditional
+            warning, possible future change, or planned experiment is not evidence that a conflict has occurred.
+            Use authority for a concrete decision reserved to management that is necessary now. Cite its basis and affected work.
+            Use follow-up for a verifiable open question or future concern that affects an approved requirement. Cite that basis
+            and specify the observation or deliverable that will answer it.
+            Select the existing work that can produce the evidence, or use empty workIndexes if it needs an owned follow-up.
+            Use resolved when the accepted sources already answer the question or it concerns optional changes with no action under the current plan.
+            Cite only supplied indexes. Do not invent evidence, assign authority, change scope or treat a proposal as approval.
+            """ +
+            " Project data: " + JsonSerializer.Serialize(new {
+                questions = reviewItems.Select((question, index) => new { index, question }),
+                evidence = evidence.Select((item, index) => new { index, item.Kind, item.Text }),
+                work = work.Select((item, index) => new { index, item.Title, item.Description, item.AcceptanceCriteria })
+            }, PlanningJson), Validate, MaximumPlanningPageCharacters, token);
+        Validate(result);
+        if (retained is null) await SaveProgressiveStateAsync(key, result, context, token);
+        string[] Cited(PlanningQuestionDisposition question) => question.EvidenceIndexes.Select(i => evidence[i].Text).ToArray();
+        return new(result.Questions.Where(x => x.Disposition == "authority" && x.Index < questions.Length)
+                .Select(x => questions[x.Index]).ToArray(),
+            result.Questions.Where(x => x.Disposition == "follow-up").Select(x => new PlanningFollowUp(reviewItems[x.Index],
+                x.Check!, x.WorkIndexes.Select(i => work[i].ProposalKey).ToArray(), Cited(x))).ToArray(),
+            result.Questions.Where(x => x.Disposition == "conflict")
+                .Select(x => x.Reason + " Affected work: " + string.Join(", ", x.WorkIndexes.Select(i => work[i].Title)) +
+                    ". Recorded basis: " + string.Join(" | ", Cited(x))).ToArray());
     }
 }

@@ -12,19 +12,23 @@ public sealed partial class SpecialistAgent
         IReadOnlyList<int> EarlierTaskIndexes, IReadOnlyList<int> PriorTaskIndexes)
     {
         public IReadOnlyList<int> TechnicalConstraintIndexes { get; init; } = [];
+        public IReadOnlyList<int> PlanningCheckIndexes { get; init; } = [];
     }
 
     internal static readonly string[] ExecutableGameTypes = [VideoGameWorkItemTypeKeys.Task, VideoGameWorkItemTypeKeys.Bug,
         VideoGameWorkItemTypeKeys.ResearchSpike, VideoGameWorkItemTypeKeys.CreativeReview];
 
     internal static ProgressiveStoryIndex BindStoryTasks(StoryTaskDrafts draft, GameProposedWorkItemV1 story,
-        IReadOnlyList<GameProposedWorkItemV1> prior, ProjectStack? setup = null, IReadOnlyList<string>? technicalConstraints = null)
+        IReadOnlyList<GameProposedWorkItemV1> prior, ProjectStack? setup = null, IReadOnlyList<string>? technicalConstraints = null,
+        IReadOnlyList<string>? planningChecks = null)
     {
         if (draft.Tasks is not { Count: > 0 and <= 200 }) throw new InvalidOperationException("Supply one to 200 executable tasks.");
         string Key(int ordinal) => $"{story.ProposalKey}.task-{ordinal + 1}";
         var items = new List<GameProposedWorkItemV1>();
         var constraints = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var catalog = technicalConstraints ?? [];
+        var checks = planningChecks ?? [];
+        var assignedChecks = new List<int>();
         var owners = story.AcceptanceCriteria.Select(_ => new List<string>()).ToArray();
         foreach (var task in draft.Tasks)
         {
@@ -39,7 +43,10 @@ public sealed partial class SpecialistAgent
             ValidateIndexes(task.StoryCriterionIndexes, owners.Length, ordinal, "storyCriterionIndexes");
             ValidateIndexes(task.EarlierTaskIndexes, ordinal, ordinal, "earlierTaskIndexes");
             ValidateIndexes(task.PriorTaskIndexes, prior.Count, ordinal, "priorTaskIndexes");
-            var criteria = task.StoryCriterionIndexes.Select(i => story.AcceptanceCriteria[i]).Concat(task.AdditionalCriteria).ToArray();
+            ValidateIndexes(task.PlanningCheckIndexes, checks.Count, ordinal, "planningCheckIndexes");
+            assignedChecks.AddRange(task.PlanningCheckIndexes);
+            var criteria = task.StoryCriterionIndexes.Select(i => story.AcceptanceCriteria[i]).Concat(task.AdditionalCriteria)
+                .Concat(task.PlanningCheckIndexes.Select(i => checks[i])).ToArray();
             ValidateIndexes(task.InteractionCriteria, criteria.Length, ordinal, "interactionCriteria");
             foreach (var i in task.StoryCriterionIndexes) owners[i].Add(Key(ordinal));
             items.Add(new(Key(ordinal), task.WorkItemTypeKey, task.Title, task.Description, criteria, task.AccountableRoleKey,
@@ -47,6 +54,8 @@ public sealed partial class SpecialistAgent
                 task.EarlierTaskIndexes.Select(Key).Concat(task.PriorTaskIndexes.Select(i => prior[i].ProposalKey)).ToArray())
                 { ParentProposalKey = story.ProposalKey, BrowserVerification = task.BrowserVerification, InteractionCriteria = task.InteractionCriteria });
         }
+        if (!assignedChecks.Order().SequenceEqual(Enumerable.Range(0, checks.Count)))
+            throw new InvalidOperationException("Assign each supplied planning check to exactly one evidence-producing task.");
         if (setup is not null)
         {
             var engineers = items.Select((item, index) => (item, index)).Where(x =>

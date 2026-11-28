@@ -175,13 +175,15 @@ public sealed partial class SpecialistAgent
                 messages = projectMessages.Append(new ChatMessage(ChatRole.User, "Accepted obligations and original passages for this increment: " +
                     JsonSerializer.Serialize(new { obligations, passages = sources.Where(s => citations.Contains(s.SourceKey)) }, PlanningJson))).ToArray();
             }
-            messages = await ApplyRetainedPlanningDirectionAsync(scopeKey, outlineDigest, request, context, messages, token);
+            var direction = await ApplyRetainedPlanningDirectionAsync(scopeKey, outlineDigest, request, context, messages, token);
+            messages = direction.Messages;
             var constraintCatalog = scope.Plan.TechnicalConstraints ?? [];
             messages = messages.Append(new ChatMessage(ChatRole.User, "Frozen shared technical constraints (project data): " +
                 JsonSerializer.Serialize(constraintCatalog.Select((text, index) => new { index, text }), PlanningJson))).ToArray();
-            var assessment = await ReviewPlanningQuestionsAsync(scope, scopeKey, outlineDigest, request, context, Generate, messages, token);
-            if (assessment.AmendmentRequired)
-                return AgentCoordinationTurnResult.Blocked("Planning direction requires an explicit scope amendment: " + assessment.Rationale);
+            var assessment = await ReviewPlanningQuestionsAsync(scope, scopeKey, outlineDigest, request, context,
+                Generate, projectMessages, sources, direction.Directions, token);
+            if (assessment.Conflicts.Count > 0)
+                return AgentCoordinationTurnResult.Blocked("Current planning conflict requires resolution: " + string.Join("\n", assessment.Conflicts));
             if (request.Adaptive) scope = scope with { Plan = await ExpandApproachingEpicsAsync(scope, request, context, Generate, messages, scopeKey, token) };
             if (request.Adaptive && request.Phase == "Story" && request.PreviousDraft is Guid previousId)
             {
@@ -221,21 +223,29 @@ public sealed partial class SpecialistAgent
                 if (index is null && request.Adaptive)
                 {
                     var setup = leaves.Count == 0 ? stack : null;
-                    var drafts = await ReadPlanningPageAsync<StoryTaskDrafts>(Generate, messages, "next increment task index",
+                    var checks = assessment.FollowUps.Where(f => f.ScopeKeys.Contains(story.ProposalKey) ||
+                        story.ParentProposalKey is { } parent && f.ScopeKeys.Contains(parent)).Select(f => f.Check)
+                        .Distinct().Where(check => !leaves.Any(leaf => leaf.AcceptanceCriteria.Contains(check))).ToArray();
+                    IReadOnlyList<ChatMessage> taskMessages = checks.Length == 0 ? messages : [.. messages,
+                        new(ChatRole.User, "Owned planning checks for this scope (project data): " +
+                            JsonSerializer.Serialize(checks.Select((check, index) => new { index, check }), PlanningJson) +
+                            ". Select each index once in planningCheckIndexes on the task that will produce the evidence. " +
+                            "Add a focused evidence-gathering task if the existing work cannot provide it. Code will attach the selected check as an acceptance criterion.")];
+                    var drafts = await ReadPlanningPageAsync<StoryTaskDrafts>(Generate, taskMessages, "next increment task index",
                         "Plan the requested Story as dependency-closed executable deliverables. Split recursively until each task has one independently verifiable outcome. " +
                         "If one result can be accepted while another is unfinished, split them even when they are sequential. Keep each result's focused test with it. " +
                         "Record only prerequisites whose output the task consumes, naming that result in the brief. Leave independent tasks ready in parallel. Choose one qualified author for each. " +
                         (setup is null ? "" : "Set setupTaskIndex to the zero-based index of the game-engineer deliverable owning initial runnable setup. It will be published as a Code task. Keep restore, lockfile and the minimum runnable proof together. Verify the selected versions by restoring the committed lockfile from a clean checkout and launching a rendered frame before expanding behavior. Split later independently demonstrable behaviors. ") +
                         "Select technicalConstraintIndexes only for rules that govern how this task is implemented or verified. Use [] if none apply. Later features and roadmap commitments belong with their owners. " +
                         "Select storyCriterionIndexes from the numbered accepted criteria. Cover each at least once. Add only distinct task-specific acceptance in additionalCriteria. " +
-                        "interactionCriteria indexes refer to the selected Story criteria in the order you give, followed by additionalCriteria. " +
+                        "interactionCriteria indexes refer to the selected Story criteria in the order you give, followed by additionalCriteria and selected planning checks. " +
                         "Use earlierTaskIndexes for prerequisites in this response and priorTaskIndexes for prerequisites in the supplied prior tasks. " +
                         "Keep routine independent review and QA on the implementation task. Supply [] for empty lists. " +
                         JsonSerializer.Serialize(new { story.Title, story.Description, criteria = story.AcceptanceCriteria.Select((text, index) => new { index, text }),
                             priorTasks = leaves.Select((t, index) => new { index, t.Title, t.Description }) }, PlanningJson),
-                        value => ValidateStoryRefinement(BindStoryTasks(value, story, leaves, setup, constraintCatalog), story, scope.Plan, leaves, 200,
+                        value => ValidateStoryRefinement(BindStoryTasks(value, story, leaves, setup, constraintCatalog, checks), story, scope.Plan, leaves, 200,
                             requireVerification: true, partialIncrement: true), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
-                    index = BindStoryTasks(drafts, story, leaves, setup, constraintCatalog);
+                    index = BindStoryTasks(drafts, story, leaves, setup, constraintCatalog, checks);
                 }
                 index ??= await ReadPlanningPageAsync<ProgressiveStoryIndex>(Generate, messages, "next increment task index",
                     "Refine ONLY the requested Story into a concise dependency-closed index of small tasks. Return items and coverage. " +
@@ -306,8 +316,7 @@ public sealed partial class SpecialistAgent
             payload["progressivePlanning"] = JsonSerializer.SerializeToNode(new { adaptive = request.Adaptive, phase = request.Phase, scopeKey, outlineDigest,
                 directionsDigest = request.DirectionsDigest, detailedStoryKeys = detailed.Order().ToArray(), scopeCoverage = scope.Coverage, taskConstraints,
                 reviewedDirectionsDigest = request.ReviewDirectionsDigest ?? request.DirectionsDigest,
-                reviewedAuthorityQuestions = assessment.Questions.Where(x => x.Disposition == "authority")
-                    .Select(x => scope.Plan.OpenFeasibilityDecisions![x.Index]).ToArray() }, PlanningJson);
+                reviewedAuthorityQuestions = assessment.AuthorityQuestions, planningFollowUps = assessment.FollowUps }, PlanningJson);
             return result with { Content = request.Phase == "Direction" ? "Recorded direction assessed against retained scope; the graph, criteria and task briefs remain unchanged." : detailed.Count == 0 ? "Complete approved scope outline ready for publication; execution detail is deferred to the next increment." :
                 "The requested increment has validated briefs. Future Stories remain visible scope and have not been detailed or marked complete.",
                 Artifact = result.Artifact with { Payload = JsonSerializer.SerializeToElement(payload) } };

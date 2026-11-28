@@ -115,7 +115,7 @@ public sealed partial class ProgressivePlanningTests
         client.Responses.Enqueue(JsonSerializer.Serialize(corrected, Web));
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.PlanningQuestionAssessment(
             draft.OpenFeasibilityDecisions.Select((_, i) => new SpecialistAgent.PlanningQuestionDisposition(i, "authority",
-                "game-director", "Assess the recorded audio scope decision.")).ToArray(), false, "Preserve the review question."), Web));
+                "Assess the recorded audio scope decision.", [0], [0])).ToArray()), Web));
         var ready = await agent.GenerateProgressivePlanningAsync(runtime.CreateContext(), client, [], [], cycle, request, default, sources);
         Assert.True(ready.Artifact is not null, ready.Content);
         var payload = ready.Artifact.Payload;
