@@ -6,7 +6,7 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed class BuildReadinessTests
 {
-    [Theory]
+    [Theory, Trait("Category", "AgentHarness")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -34,9 +34,10 @@ public sealed class BuildReadinessTests
             "Release", planId, 1, null, null, 1, "Release", null, "build-readiness", 0, 1, DateTimeOffset.UtcNow.AddHours(1), "Build candidate", JsonSerializer.SerializeToElement(new { }),
             JsonSerializer.SerializeToElement(new { }), [], [], candidate) { OrganizationUserId = employee, AgentInstallationId = installation, PlanningRevision = 1,
                 PermittedOutcomes = ["approved", "changes_requested", "awaiting-build"] };
-        var agent = new SpecialistAgent();
-        var result = await agent.ExecuteCapabilityAsync(new(Guid.NewGuid(), explicitCapability ? DeliveryBuildReadiness.ExecutionCapability : WorkManagementCapabilityNames.ExecutionRun,
-            JsonSerializer.SerializeToElement(assignment, new JsonSerializerOptions(JsonSerializerDefaults.Web)), "test"), runtime.CreateContext(assignment.OrganizationId.ToString(), installation.ToString()), CancellationToken.None);
+        var host = new CSweet.Agent.Testing.AgentTestHost(new SpecialistAgent(), runtime,
+            businessId: assignment.OrganizationId.ToString(), installationId: installation.ToString());
+        var result = await host.ExecuteCapabilityAsync(explicitCapability ? DeliveryBuildReadiness.ExecutionCapability :
+            WorkManagementCapabilityNames.ExecutionRun, assignment);
         Assert.True(result.Succeeded, result.Error);
         var outcome = result.Value!.Value.Deserialize<WorkExecutionOutcomeV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.True(outcome.Disposition == (stale ? "Blocked" : "Completed"), outcome.Summary);

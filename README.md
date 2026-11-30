@@ -1,6 +1,6 @@
-# Technical Director 6.15.16
+# Technical Director 6.15.17
 
-Victor can inspect assigned code and QA evidence when authoring reports that depend on completed implementation. [Release notes](releases/6.15.16.md)
+Victor can inspect assigned code and QA evidence when authoring reports that depend on completed implementation. [Release notes](releases/6.15.17.md)
 
 Ordinary assignments use the agent runtime. A deployment or an exact-candidate test can request its own Office VM. The reviewed `compute.start.v1` capability lets that task resume a retained workspace with its existing disk.
 
