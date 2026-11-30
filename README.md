@@ -1,6 +1,6 @@
-# Technical Director 6.15.15
+# Technical Director 6.15.16
 
-Victor reviews the boundaries of newly drafted Story tasks before writing implementation briefs. [Release notes](releases/6.15.15.md)
+Victor can inspect assigned code and QA evidence when authoring reports that depend on completed implementation. [Release notes](releases/6.15.16.md)
 
 Ordinary assignments use the agent runtime. A deployment or an exact-candidate test can request its own Office VM. The reviewed `compute.start.v1` capability lets that task resume a retained workspace with its existing disk.
 
