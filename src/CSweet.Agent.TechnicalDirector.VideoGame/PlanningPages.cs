@@ -111,7 +111,7 @@ public sealed partial class SpecialistAgent
         Func<PlanningCheckpoint, CancellationToken, Task> save, CancellationToken token, bool partialIncrement = false)
     {
         var grounded = initialMessages.Append(new ChatMessage(ChatRole.System, PlanningConstructionGuidance())).ToArray();
-        var briefMessages = initialMessages.Append(new ChatMessage(ChatRole.System, ImplementationBrief.Guidance +
+        var briefMessages = initialMessages.Where(m => m.Text?.StartsWith("Earlier provisional work for the same Story.") != true).Append(new ChatMessage(ChatRole.System, ImplementationBrief.Guidance +
             "\nCurrent phase: descriptions for existing tasks only. Preserve the frozen scope and identities; return only the requested descriptions.")).ToArray();
         try
         {
@@ -146,8 +146,9 @@ public sealed partial class SpecialistAgent
                     "Return ONLY {\"items\":[{\"proposalKey\":\"...\",\"description\":\"...\"}]} for exactly these tasks. " +
                     "Do not return or change the scope index, titles, roles, criteria, parents or dependencies. " +
                     "Engineering descriptions must include Outcome, Context, Pseudocode, Assumptions, Verification. " +
+                    "Use one or two concise sentences per section. Implement only the named outcome. Exercise other tickets’ existing outputs as inputs for compound acceptance checks. Do not implement siblings, placeholder versions of siblings, or future features. " +
                     "Other roles need actionable role-appropriate instructions. Preserve all criteria and role boundaries. " +
-                    "Existing identity/dependency ledger: " + JsonSerializer.Serialize(outline.DeliveryItems.Select(x =>
+                    "Direct prerequisite and parent ledger: " + JsonSerializer.Serialize(outline.DeliveryItems.Where(x => page.Any(t => t.DependencyProposalKeys.Contains(x.ProposalKey) || t.ParentProposalKey == x.ProposalKey)).Select(x =>
                         new { x.ProposalKey, x.Title, x.WorkItemTypeKey, x.ParentProposalKey, x.DependencyProposalKeys, x.AccountableRoleKey }), PlanningJson) +
                     "\nTasks on this page: " + JsonSerializer.Serialize(page, PlanningJson),
                     value =>
@@ -156,10 +157,10 @@ public sealed partial class SpecialistAgent
                             value.Items.Count != keys.Count || !value.Items.Select(x => x.ProposalKey).ToHashSet().SetEquals(keys))
                             throw new InvalidOperationException("Return exactly one nonempty description for each requested proposalKey, without duplicates or extra tasks.");
                         var issues = EngineeringBriefIssues(page.Select(item => item with {
-                            Description = value.Items.Single(x => x.ProposalKey == item.ProposalKey).Description }).ToArray());
+                            Description = ImplementationBrief.FormatSections(value.Items.Single(x => x.ProposalKey == item.ProposalKey).Description) }).ToArray());
                         if (issues.Count > 0) throw new InvalidOperationException(string.Join("; ", issues));
                     }, MaximumPlanningPageCharacters, token);
-                foreach (var item in response.Items) descriptions[item.ProposalKey] = item.Description;
+                foreach (var item in response.Items) descriptions[item.ProposalKey] = ImplementationBrief.FormatSections(item.Description);
                 await save(new(inputDigest, outline, descriptions.ToDictionary()), token);
             }
             var output = outline with { DeliveryItems = outline.DeliveryItems.Select(x => IsPlanningContainer(x)

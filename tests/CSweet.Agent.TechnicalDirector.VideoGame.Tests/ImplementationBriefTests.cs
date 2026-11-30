@@ -27,6 +27,22 @@ public sealed class ImplementationBriefTests
     }
 
     [Fact]
+    public void Captured_inline_briefs_keep_every_word_and_validate_after_formatting()
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "neon-flash-next-inline-briefs.json"));
+        var page = JsonSerializer.Deserialize<SpecialistAgent.PlanningDescriptionPage>(json, JsonSerializerOptions.Web)!;
+        Assert.Equal(3, page.Items.Count);
+        foreach (var item in page.Items)
+        {
+            var formatted = ImplementationBrief.FormatSections(item.Description);
+            Assert.Empty(ImplementationBrief.Issues(formatted));
+            Assert.Equal(item.Description, formatted.Replace("\n", " "));
+        }
+        const string incomplete = "Outcome: Boot. Context: Canvas. Pseudocode: Draw. Verification: A frame appears.";
+        Assert.Contains(ImplementationBrief.Issues(ImplementationBrief.FormatSections(incomplete)), issue => issue.Contains("Assumptions:"));
+    }
+
+    [Fact]
     public void Empty_headings_cannot_pass_brief_validation() =>
         Assert.Equal(5, ImplementationBrief.Issues("Outcome:\nContext:\nPseudocode:\nAssumptions:\nVerification:").Count);
 

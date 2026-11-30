@@ -40,6 +40,16 @@ internal static class ImplementationBrief
         smaller linked replacement tickets, and repairs dependencies and sprint readiness first.
         """;
 
+    internal static string FormatSections(string description)
+    {
+        if (!description.TrimStart().StartsWith("Outcome:", StringComparison.Ordinal) || Issues(description).Count == 0)
+            return description;
+        // Some providers emit all five sections inline. Preserve the words and require the same complete brief.
+        var formatted = System.Text.RegularExpressions.Regex.Replace(description,
+            @"[ \t]+(?=(?:Context|Pseudocode|Assumptions|Verification):(?:\s|$))", "\n");
+        return Issues(formatted).Count == 0 ? formatted : description;
+    }
+
     internal static IReadOnlyList<string> Issues(string? description)
     {
         var lines = (description ?? "").Replace("\r", "").Split('\n');

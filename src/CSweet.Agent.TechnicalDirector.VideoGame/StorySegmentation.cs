@@ -1,0 +1,214 @@
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+
+namespace CSweet.Agent.TechnicalDirector.VideoGame;
+
+public sealed partial class SpecialistAgent
+{
+    internal sealed record OutcomePart(string Title, string Test, string BrowserVerification, bool ObserveInteraction);
+    internal sealed record OutcomeInventory(IReadOnlyList<IReadOnlyList<OutcomePart>> Groups);
+    internal sealed record OutcomeSplit(int SourceIndex, IReadOnlyList<OutcomePart> Parts);
+    internal sealed record OutcomeEdits(IReadOnlyList<OutcomeSplit> Splits);
+    internal sealed record SplitInputs(int Consumer, IReadOnlyList<int> Inputs);
+    internal sealed record ObsoleteInput(int ConsumerSource, int InputSource, string Reason);
+    internal sealed record OutcomeRouting(IReadOnlyList<SplitInputs> Routes, IReadOnlyList<int> CheckOwners)
+    {
+        public IReadOnlyList<ObsoleteInput>? ObsoleteInputs { get; init; }
+    }
+    private sealed record SourceCheck(string Kind, int Source, int Index, string Text, bool Interactive);
+
+    private static async Task<ProgressiveStoryIndex> ReviewSegmentationAsync(
+        Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
+        IReadOnlyList<ChatMessage> taskMessages, StoryTaskDrafts draft, Func<StoryTaskDrafts, ProgressiveStoryIndex> validate,
+        CancellationToken token, IReadOnlyDictionary<int,string>? corrections = null, Action<IReadOnlyList<int>>? mapSources = null,
+        IReadOnlyList<string>? reviewedKeys = null)
+    {
+        var original = validate(draft);
+        var sources = draft.Tasks.Select((t, i) => new { t.Title, t.Description, checks = original.Items[i].AcceptanceCriteria,
+            t.EarlierTaskIndexes }).ToArray();
+        const string reviewPolicy = """
+            Review the provisional task graph before writing briefs. Inventory every independently testable change inside each source.
+            Mentally remove a behavior. If its sibling could still pass its own focused test, they are different tickets, even in one file,
+            on a sequential path, or under one compound Story criterion. Apply the same removal test recursively to each proposed part.
+            For example, an audio cue can be muted while a visual flash still passes; displaying a final score can pass before restart works.
+            Multiple fixtures for one rule, directions of one reflection algorithm, and sections establishing one research conclusion stay together.
+            Split a separately useful behavior or deliverable, not each example, parameter or measurement. Read descriptions for hidden changes. Separate runnable boot,
+            recurring frame updates, screen drawing, audio activation, input handling, simulation rules, visual feedback and distinct
+            state transitions whenever each can be tested with a fixture or controlled input. A human should be able to mark a ticket
+            complete even with unrelated behavior absent. Do not add speculative behavior, temporary versions of later work or a second
+            implementation of the same feature. Keep routine proof with its implementation. One research conclusion can have several supporting measurements.
+            Treat already-implemented inputs and integration checks as verification. Split independently owned implementation work.
+            For a bundle give every replacement part in dependency order, each with one short action title and one concrete pass/fail test.
+            browserVerification is canvas, page or none. observeInteraction means this test requires observing behavior in the running build.
+            If dividing the initial project setup, place the clean runnable proof first. Consider the earliest output a consumer actually needs.
+            """;
+        void ValidateInventory(OutcomeInventory value)
+        {
+            if (value.Groups.Count != sources.Length || value.Groups.Any(g => g is null || corrections is null && g.Count == 1) ||
+                value.Groups.Sum(g => Math.Max(1, g.Count)) > 200)
+                throw new InvalidOperationException("Return one group per input task, empty for unchanged or at least two parts for a split, up to 200 tickets total.");
+            var parts = value.Groups.SelectMany(g => g).ToList();
+            if (parts.Any(p => p is null || string.IsNullOrWhiteSpace(p.Title) || string.IsNullOrWhiteSpace(p.Test) ||
+                p.BrowserVerification is not ("canvas" or "page" or "none") || p.ObserveInteraction && p.BrowserVerification == "none") ||
+                parts.Select(p => p.Title.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != parts.Count)
+                throw new InvalidOperationException("Each new outcome needs a distinct title, concrete test, and applicable browser verification.");
+        }
+
+        OutcomeInventory inventory;
+        if (corrections is { Count: > 0 })
+        {
+            var targets = corrections.Keys.Order().ToArray();
+            OutcomeInventory ExpandCorrections(OutcomeInventory value)
+            {
+                if (value.Groups.Count != targets.Length || value.Groups.Any(g => g is not { Count: > 0 }))
+                    throw new InvalidOperationException("Supply at least one replacement per returned ticket in order.");
+                var groups = sources.Select(_ => (IReadOnlyList<OutcomePart>)Array.Empty<OutcomePart>()).ToArray();
+                for (int i = 0; i < targets.Length; i++) groups[targets[i]] = value.Groups[i];
+                return new(groups);
+            }
+            var edits = await ReadPlanningPageAsync<OutcomeInventory>(generate, [.. taskMessages,
+                new(ChatRole.User, "Tickets returned by the Producer: " + JsonSerializer.Serialize(targets.Select(i =>
+                    new { original = sources[i], correction = corrections[i] }), PlanningJson))], "targeted ticket revisions",
+                "Revise only the returned tickets. " + reviewPolicy + " Return groups in the supplied ticket order. Give one replacement for a corrected single outcome, or several for a real bundle. Address each correction and retain all applicable requirements.",
+                value => ValidateInventory(ExpandCorrections(value)), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+            inventory = ExpandCorrections(edits);
+        }
+        else if (sources.Length <= 12)
+        {
+            inventory = await ReadPlanningPageAsync<OutcomeInventory>(generate, [.. taskMessages,
+                new(ChatRole.User, "Provisional task graph (project data): " + JsonSerializer.Serialize(sources, PlanningJson))],
+                "task outcome inventory", reviewPolicy + "\nReturn groups, one array per original task in its original order. Use [] for an already single-outcome ticket.",
+                ValidateInventory, MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+        }
+        else
+        {
+            var messages = taskMessages.Where(m => m.Text?.StartsWith("Earlier provisional work for the same Story.") != true).ToList();
+            messages.Add(new(ChatRole.User, "Revised task graph (project data): " + JsonSerializer.Serialize(
+                sources.Select((task, sourceIndex) => new { sourceIndex, task }), PlanningJson)));
+            OutcomeInventory Expand(OutcomeEdits edits)
+            {
+                var groups = sources.Select(_ => (IReadOnlyList<OutcomePart>)Array.Empty<OutcomePart>()).ToArray();
+                foreach (var split in edits.Splits)
+                {
+                    if (split is null || split.SourceIndex < 0 || split.SourceIndex >= groups.Length ||
+                        groups[split.SourceIndex].Count != 0 || split.Parts is not { Count: >= 2 })
+                        throw new InvalidOperationException("Each split needs a distinct supplied sourceIndex and at least two outcome parts.");
+                    groups[split.SourceIndex] = split.Parts;
+                }
+                return new(groups);
+            }
+            var edits = await ReadPlanningPageAsync<OutcomeEdits>(generate, messages, "task outcome edits",
+                reviewPolicy + "\nReturn only splits [{sourceIndex,parts}]. Omit cohesive tasks. Use splits:[] when the reviewed tickets each have one outcome. " +
+                "Preserve sound boundaries from the previous review. Most tickets in an already revised plan may need no edit.",
+                value => ValidateInventory(Expand(value)), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+            inventory = Expand(edits);
+        }
+        if (inventory.Groups.All(g => g.Count == 0)) return original;
+
+        var leaves = new List<(int Source, OutcomePart? Part)>();
+        var checks = new List<SourceCheck>();
+        for (int source = 0; source < sources.Length; source++)
+        {
+            var task = draft.Tasks[source];
+            if (inventory.Groups[source].Count == 0) leaves.Add((source, null));
+            else leaves.AddRange(inventory.Groups[source].Select(p => (source, (OutcomePart?)p)));
+            var labels = task.StoryCriterionIndexes.Select(i => ("story", i))
+                .Concat(task.AdditionalCriteria.Select((_, i) => ("additional", i)))
+                .Concat(task.PlanningCheckIndexes.Select(i => ("planning", i))).ToArray();
+            for (int i = 0; i < labels.Length; i++)
+            {
+                var (kind, index) = labels[i];
+                var check = new SourceCheck(kind, source, index, original.Items[source].AcceptanceCriteria[i], task.InteractionCriteria.Contains(i));
+                // One owner of evidence suffices for a shared Story criterion.
+                int existing = kind == "story" && corrections is null ? checks.FindIndex(c => c.Kind == kind && c.Index == index) : -1;
+                if (existing < 0) checks.Add(check);
+                else if (check.Interactive) checks[existing] = checks[existing] with { Interactive = true };
+            }
+        }
+
+        mapSources?.Invoke(leaves.Select(l => l.Source).ToArray());
+        var replacements = leaves.Select((leaf, index) => (leaf.Source, index)).ToLookup(l => l.Source, l => l.index);
+        var fixedInputs = leaves.Select(_ => new List<int>()).ToArray();
+        var affected = new List<(int Consumer, int Input)>();
+        for (int source = 0; source < sources.Length; source++)
+        {
+            foreach (var input in sources[source].EarlierTaskIndexes)
+            {
+                if (inventory.Groups[source].Count == 0 && inventory.Groups[input].Count == 0)
+                    fixedInputs[replacements[source].Single()].Add(replacements[input].Single());
+                else
+                    affected.Add((source, input));
+            }
+        }
+        var movableChecks = checks.Where(c => inventory.Groups[c.Source].Count > 0).ToArray();
+        var ledger = new { leaves = leaves.Select((l, index) => new { index, source = l.Source, reviewedKey = reviewedKeys?[l.Source], title = l.Part?.Title ?? sources[l.Source].Title,
+            test = l.Part?.Test, browserVerification = l.Part?.BrowserVerification ?? draft.Tasks[l.Source].BrowserVerification }),
+            checks = movableChecks.Select((c, index) => new { index, c.Source, c.Text, c.Interactive }),
+            corrections, affectedDependencies = affected.Select(edge => new { consumerSource = edge.Consumer, inputSource = edge.Input,
+                consumers = replacements[edge.Consumer], inputs = replacements[edge.Input] }) };
+        ProgressiveStoryIndex? accepted = null;
+        await ReadPlanningPageAsync<OutcomeRouting>(generate, [new(ChatRole.User, JsonSerializer.Serialize(ledger, PlanningJson))],
+            "outcome dependencies and evidence", """
+            Wire the reviewed outcomes. Code carries forward all dependencies between untouched tickets. For each affectedDependencies row,
+            select which listed consumer needs which listed input. Group these decisions in routes [{consumer, inputs}] using zero-based leaf indexes.
+            Include direct dependencies among split parts or on earlier outputs when required. Each returned edge must touch a split part (a leaf with a test).
+            Omit empty rows and untouched edges. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.
+            Return checkOwners: one leaf index per supplied check, in check order.
+            Put each compound check on the downstream result that can verify the integrated prior work. Verification does not reassign
+            its prerequisites' implementation to that ticket. A check requiring runtime observation needs a browser-capable owner.
+            """ + (corrections == null ? "" : " Apply the supplied Producer corrections to these routes. If a correction makes an old input unnecessary for a returned consumer, omit that edge and report it in obsoleteInputs [{consumerSource,inputSource,reason}]. Use the source numbers from affectedDependencies. Keep other required relations. Use reviewedKey to interpret the Producer's ticket references."), routing => {
+                if (routing.CheckOwners.Count != movableChecks.Length ||
+                    routing.CheckOwners.Any(i => i < 0 || i >= leaves.Count))
+                    throw new InvalidOperationException($"Return {movableChecks.Length} valid checkOwners for the supplied checks.");
+                var inputsByLeaf = fixedInputs.Select(inputs => inputs.ToList()).ToArray();
+                var routed = new HashSet<int>();
+                foreach (var route in routing.Routes)
+                {
+                    if (route is null || route.Consumer < 0 || route.Consumer >= leaves.Count || !routed.Add(route.Consumer) ||
+                        route.Inputs is not { Count: > 0 } || route.Inputs.Distinct().Count() != route.Inputs.Count ||
+                        route.Inputs.Any(j => j < 0 || j >= route.Consumer || leaves[route.Consumer].Part is null && leaves[j].Part is null))
+                        throw new InvalidOperationException("Each route needs one distinct consumer and distinct earlier inputs. Each edge must touch a split part.");
+                    inputsByLeaf[route.Consumer].AddRange(route.Inputs);
+                }
+                var owners = movableChecks.Zip(routing.CheckOwners).ToDictionary(pair => pair.First, pair => pair.Second);
+                var tasks = new List<StoryTaskDraft>();
+                var ancestors = new List<HashSet<int>>();
+                for (int i = 0; i < leaves.Count; i++)
+                {
+                    var inputs = inputsByLeaf[i];
+                    ancestors.Add(inputs.Concat(inputs.SelectMany(j => ancestors[j])).ToHashSet());
+                    var (source, part) = leaves[i];
+                    var parent = draft.Tasks[source];
+                    var owned = checks.Where(c => owners.TryGetValue(c, out var owner) ? owner == i : c.Source == source).ToArray();
+                    var story = owned.Where(c => c.Kind == "story").ToArray();
+                    var extra = owned.Where(c => c.Kind == "additional").ToArray();
+                    var planning = owned.Where(c => c.Kind == "planning").ToArray();
+                    string[] test = part == null ? [] : [part.Test];
+                    var live = story.Select(c => c.Interactive).Concat(test.Select(_ => part!.ObserveInteraction))
+                        .Concat(extra.Concat(planning).Select(c => c.Interactive)).ToArray();
+                    var browser = part?.BrowserVerification ?? parent.BrowserVerification;
+                    if (live.Contains(true) && browser == "none")
+                        throw new InvalidOperationException($"Leaf {i} cannot verify interactive evidence with browserVerification none; reassign the check.");
+                    tasks.Add(parent with { Title = part?.Title ?? parent.Title, Description = part?.Test ?? parent.Description,
+                        EarlierTaskIndexes = inputs, StoryCriterionIndexes = story.Select(c => c.Index).ToArray(),
+                        AdditionalCriteria = [..test, ..extra.Select(c => c.Text)], PlanningCheckIndexes = planning.Select(c => c.Index).ToArray(),
+                        InteractionCriteria = Enumerable.Range(0, live.Length).Where(j => live[j]).ToArray(), BrowserVerification = browser });
+                }
+                var obsolete = new HashSet<(int Consumer, int Input)>();
+                foreach (var retired in routing.ObsoleteInputs ?? [])
+                {
+                    if (retired == null || string.IsNullOrWhiteSpace(retired.Reason) || corrections?.ContainsKey(retired.ConsumerSource) != true ||
+                        !affected.Contains((retired.ConsumerSource, retired.InputSource)) || !obsolete.Add((retired.ConsumerSource, retired.InputSource)) ||
+                        replacements[retired.ConsumerSource].Any(i => inputsByLeaf[i].Any(j => leaves[j].Source == retired.InputSource)))
+                        throw new InvalidOperationException("Only retire an existing direct input of a returned consumer, once, with a reason and no replacement edge to that input.");
+                }
+                var missing = affected.Where(edge => !obsolete.Contains(edge) && !replacements[edge.Consumer].Any(i =>
+                    ancestors[i].Overlaps(replacements[edge.Input]))).ToList();
+                if (missing.Count > 0)
+                    throw new InvalidOperationException("Route the missing dependencies (consumer choices <- input choices): " +
+                        string.Join("; ", missing.Select(edge => $"[{string.Join(",", replacements[edge.Consumer])}] <- [{string.Join(",", replacements[edge.Input])}]")));
+                accepted = validate(new(tasks, draft.SetupTaskIndex is int setup ? leaves.FindIndex(l => l.Source == setup) : null));
+            }, MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+        return accepted!;
+    }
+}

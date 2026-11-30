@@ -166,6 +166,7 @@ public sealed partial class ProgressivePlanningTests
             t.Title, t.Description, t.WorkItemTypeKey, t.AccountableRoleKey, t.RequiredSpecializationKeys, t.PreferredSpecializationKeys,
             i == 0 ? [0] : [], i == 0 ? [] : t.AcceptanceCriteria, t.BrowserVerification!, [], i == 0 ? [] : [0], [])).ToArray(), 0);
         client.Responses.Enqueue(JsonSerializer.Serialize(drafts, Web));
+        client.Responses.Enqueue(JsonSerializer.Serialize(new { groups = drafts.Tasks.Select(_ => Array.Empty<object>()) }, Web));
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.PlanningDescriptionPage(detail.Items.Select((t, i) =>
             new SpecialistAgent.PlanningDescription($"{key}.task-{i + 1}", t.Description)).ToArray()), Web));
         var request = new SpecialistAgent.ProgressivePlanningRequest("Story", directions, outlineEvidence.GetProperty("scopeKey").GetString(),
@@ -343,6 +344,25 @@ public sealed partial class ProgressivePlanningTests
             client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.CoverageIndexDraft(coverage.Select((x, index) =>
                 new SpecialistAgent.CoverageIndex(index, x.ProposalKeys.Select(key => Array.FindIndex(
                     scope.Plan.DeliveryItems.Where(item => item.WorkItemTypeKey != VideoGameWorkItemTypeKeys.Milestone).ToArray(), item => item.ProposalKey == key)).ToArray())).ToArray()), Web));
+    }
+
+    [Fact]
+    public async Task Large_story_index_reopens_with_identical_contents_after_interrupted_root_write()
+    {
+        const string key = "technical-draft:large-index";
+        var states = new Dictionary<string, AgentOperatingStateResponse>();
+        var index = Detail(Scope());
+        index = index with { TaskConstraints = index.Items.ToDictionary(i => i.ProposalKey,
+            i => new[] { new string('x', 140_000) }) };
+        await SpecialistAgent.SaveStoryIndexAsync(key, index, StateRuntime(states).CreateContext(), default);
+        Assert.True(states.Count > 2);
+        int count = states.Count;
+        states.Remove(key);
+        Assert.Null(await SpecialistAgent.ReadStoryIndexAsync(key, StateRuntime(states).CreateContext(), default));
+        await SpecialistAgent.SaveStoryIndexAsync(key, index, StateRuntime(states).CreateContext(), default);
+        Assert.Equal(count, states.Count);
+        var restored = await SpecialistAgent.ReadStoryIndexAsync(key, StateRuntime(states).CreateContext(), default);
+        Assert.Equal(JsonSerializer.Serialize(index, Web), JsonSerializer.Serialize(restored, Web));
     }
 
     private static AgentTestRuntime StateRuntime(Dictionary<string, AgentOperatingStateResponse> states) => new AgentTestRuntime()

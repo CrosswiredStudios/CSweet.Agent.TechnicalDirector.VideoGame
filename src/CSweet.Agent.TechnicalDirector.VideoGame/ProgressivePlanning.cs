@@ -14,7 +14,13 @@ public sealed partial class SpecialistAgent
     internal sealed record ProgressivePlanningRequest(string Phase, string DirectionsDigest, string? ScopeKey = null,
         string? OutlineDigest = null, string? StoryKey = null, IReadOnlyList<string>? DetailedStoryKeys = null, string? ReviewDirectionsDigest = null, IReadOnlyList<string>? ManagerDirections = null, bool Adaptive = false, string? DraftBasis = null, IReadOnlyDictionary<string,string>? AcceptedBases = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        Guid? PreviousDraft = null);
+        Guid? PreviousDraft = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyDictionary<string,string>? TicketCorrections { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreviousDigest { get; init; }
+    }
     internal sealed record ScopeCoverage(string SourceKey, IReadOnlyList<string> ProposalKeys)
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -29,6 +35,8 @@ public sealed partial class SpecialistAgent
         // Older saved indexes are hash-bound without this property.
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyDictionary<string, string[]>? TaskConstraints { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public IndexPageReference? Pages { get; init; }
     }
     private sealed record ProgressiveBriefPage(string IndexDigest, IReadOnlyDictionary<string, string> Descriptions);
 
@@ -185,6 +193,7 @@ public sealed partial class SpecialistAgent
             if (assessment.Conflicts.Count > 0)
                 return AgentCoordinationTurnResult.Blocked("Current planning conflict requires resolution: " + string.Join("\n", assessment.Conflicts));
             if (request.Adaptive) scope = scope with { Plan = await ExpandApproachingEpicsAsync(scope, request, context, Generate, messages, scopeKey, token) };
+            ReviewedStory? reviewed = null;
             if (request.Adaptive && request.Phase == "Story" && request.PreviousDraft is Guid previousId)
             {
                 var previous = await context.Platform.Communication.ReadCoordinationAsync(previousId, token);
@@ -194,13 +203,30 @@ public sealed partial class SpecialistAgent
                     retainedArtifact.Payload.Deserialize<GameTechnicalDeliveryProposalV1>() is { } prior &&
                     prior.Cycle.WorkstreamId == cycle.WorkstreamId && prior.Cycle.ApprovedPackageDigest == cycle.ApprovedPackageDigest)
                 {
-                    var reusable = prior.DeliveryItems.Where(i => i.ParentProposalKey == request.StoryKey);
-                    messages = messages.Append(new ChatMessage(ChatRole.User,
+                    var reusable = prior.DeliveryItems.Where(i => i.ParentProposalKey == request.StoryKey).ToArray();
+                    if (request.TicketCorrections is { Count: > 0 } corrections)
+                    {
+                        if (retainedArtifact.Digest != request.PreviousDigest || corrections.Keys.Except(reusable.Select(t => t.ProposalKey)).Any() ||
+                            previous.Turns.FirstOrDefault(t => t.Ordinal == 0)?.Artifact is not { } input ||
+                            !input.Payload.TryGetProperty("progressivePlanning", out var originalRequest) ||
+                            originalRequest.Deserialize<ProgressivePlanningRequest>(PlanningJson) is not { DraftBasis: { } basis } binding ||
+                            binding.ScopeKey != scopeKey || binding.OutlineDigest != outlineDigest || binding.StoryKey != request.StoryKey)
+                            throw new InvalidOperationException("The ticket corrections must identify the exact reviewed Story draft.");
+                        var key = AdaptiveDraftKey(ProgressiveStoryKey(scopeKey, request.StoryKey!), basis);
+                        var complete = (await context.Platform.ReadOperatingStateAsync<CompletedProgressiveStory>(key + ":completed", token))?.Payload;
+                        var frozen = complete is null ? null : await ReadStoryIndexAsync(complete.HasBoundIndex ? BoundStoryIndexKey(key, complete.IndexDigest) : key, context, token);
+                        if (frozen == null || complete!.OutlineDigest != outlineDigest || !frozen.Items.Select(t => t.ProposalKey).SequenceEqual(reusable.Select(t => t.ProposalKey)) ||
+                            Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(frozen))) != complete.IndexDigest)
+                            throw new InvalidOperationException("The reviewed Story requires its exact completed technical index.");
+                        reviewed = new(frozen, reusable, corrections);
+                    }
+                    else messages = messages.Append(new ChatMessage(ChatRole.User,
                         "Earlier provisional work for the same Story. Apply the Producer's corrections directly to the returned task briefs and criteria. " +
                         "Each ticket should deliver or verify part of the approved Story. Editing this draft is the planners' responsibility. Retain applicable details. " +
                         JsonSerializer.Serialize(reusable, PlanningJson))).ToArray();
                 }
             }
+            if (request.TicketCorrections is { Count: > 0 } && reviewed is null) throw new InvalidOperationException("No matching reviewed draft for the ticket corrections.");
             var detailed = (request.DetailedStoryKeys ?? []).ToHashSet(StringComparer.Ordinal);
             var stories = scope.Plan.DeliveryItems.Where(x => x.WorkItemTypeKey != VideoGameWorkItemTypeKeys.Milestone).ToDictionary(x => x.ProposalKey);
             if (detailed.Any(key => !stories.ContainsKey(key)) || request.Phase == "Story" && (request.StoryKey is null || !stories.ContainsKey(request.StoryKey)))
@@ -217,9 +243,8 @@ public sealed partial class SpecialistAgent
                     throw new InvalidOperationException("A provisional Story requires a current decision binding.");
                 if (request.Adaptive) baseIndexKey = AdaptiveDraftKey(baseIndexKey, request.DraftBasis!);
                 var indexKey = baseIndexKey;
-                var retained = await context.Platform.ReadOperatingStateAsync<ProgressiveStoryIndex>(indexKey, token);
-                var fresh = retained is null;
-                var index = retained?.Payload;
+                var index = await ReadStoryIndexAsync(indexKey, context, token);
+                var fresh = index is null;
                 if (index is null && request.Adaptive)
                 {
                     var setup = leaves.Count == 0 ? stack : null;
@@ -231,7 +256,16 @@ public sealed partial class SpecialistAgent
                             JsonSerializer.Serialize(checks.Select((check, index) => new { index, check }), PlanningJson) +
                             ". Select each index once in planningCheckIndexes on the task that will produce the evidence. " +
                             "Add a focused evidence-gathering task if the existing work cannot provide it. Code will attach the selected check as an acceptance criterion.")];
-                    var drafts = await ReadPlanningPageAsync<StoryTaskDrafts>(Generate, taskMessages, "next increment task index",
+                    taskMessages = [.. taskMessages, new(ChatRole.User, "Story and prior inputs (project data): " +
+                        JsonSerializer.Serialize(new { story.Title, story.Description, criteria = story.AcceptanceCriteria.Select((text, index) => new { index, text }),
+                            priorTasks = leaves.Select((t, index) => new { index, t.Title, t.Description }) }, PlanningJson))];
+                    ProgressiveStoryIndex ValidateTasks(StoryTaskDrafts value)
+                    {
+                        var bound = BindStoryTasks(value, story, leaves, setup, constraintCatalog, checks);
+                        ValidateStoryRefinement(bound, story, scope.Plan, leaves, 200, requireVerification: true, partialIncrement: true);
+                        return bound;
+                    }
+                    var drafts = reviewed != null ? RestoreStoryDraft(reviewed, story, leaves, constraintCatalog, checks, setup) : await ReadPlanningPageAsync<StoryTaskDrafts>(Generate, taskMessages, "next increment task index",
                         "Plan the requested Story as dependency-closed executable deliverables. Split recursively until each task has one independently verifiable outcome. " +
                         "If one result can be accepted while another is unfinished, split them even when they are sequential. Keep each result's focused test with it. " +
                         "Record only prerequisites whose output the task consumes, naming that result in the brief. Leave independent tasks ready in parallel. Choose one qualified author for each. " +
@@ -240,12 +274,17 @@ public sealed partial class SpecialistAgent
                         "Select storyCriterionIndexes from the numbered accepted criteria. Cover each at least once. Add only distinct task-specific acceptance in additionalCriteria. " +
                         "interactionCriteria indexes refer to the selected Story criteria in the order you give, followed by additionalCriteria and selected planning checks. " +
                         "Use earlierTaskIndexes for prerequisites in this response and priorTaskIndexes for prerequisites in the supplied prior tasks. " +
-                        "Keep routine independent review and QA on the implementation task. Supply [] for empty lists. " +
-                        JsonSerializer.Serialize(new { story.Title, story.Description, criteria = story.AcceptanceCriteria.Select((text, index) => new { index, text }),
-                            priorTasks = leaves.Select((t, index) => new { index, t.Title, t.Description }) }, PlanningJson),
-                        value => ValidateStoryRefinement(BindStoryTasks(value, story, leaves, setup, constraintCatalog, checks), story, scope.Plan, leaves, 200,
-                            requireVerification: true, partialIncrement: true), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
-                    index = BindStoryTasks(drafts, story, leaves, setup, constraintCatalog, checks);
+                        "Keep routine independent review and QA on the implementation task. Supply [] for empty lists.",
+                        value => ValidateTasks(value), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+                    if (setup != null && drafts.SetupTaskIndex is null)
+                        drafts = drafts with { SetupTaskIndex = drafts.Tasks.ToList().FindIndex(t =>
+                            t.AccountableRoleKey == VideoGameRoleKeys.Engineer && t.WorkItemTypeKey == VideoGameWorkItemTypeKeys.Task) };
+                    IReadOnlyList<int>? sourceMap = null;
+                    var corrections = reviewed?.Index.Items.Select((item,i) => (item,i)).Where(x => reviewed.Corrections.ContainsKey(x.item.ProposalKey))
+                        .ToDictionary(x => x.i, x => reviewed.Corrections[x.item.ProposalKey]);
+                    index = await ReviewSegmentationAsync(Generate, taskMessages, drafts, ValidateTasks, token, corrections, map => sourceMap = map,
+                        reviewed?.Index.Items.Select(t => t.ProposalKey).ToArray());
+                    if (reviewed != null) index = RetainReviewedKeys(index, reviewed, sourceMap!, story);
                 }
                 index ??= await ReadPlanningPageAsync<ProgressiveStoryIndex>(Generate, messages, "next increment task index",
                     "Refine ONLY the requested Story into a concise dependency-closed index of small tasks. Return items and coverage. " +
@@ -263,7 +302,7 @@ public sealed partial class SpecialistAgent
                     value => ValidateStoryRefinement(value, story, scope.Plan, leaves, request.Adaptive ? 200 : 12, requireVerification: true, partialIncrement: request.Adaptive), MaximumPlanningPageCharacters, token);
                 index = index with { Items = index.Items.Select(NormalizeCoreRoleSkills).Select(NormalizeInteractionCriteria).ToArray() };
                 ValidateStoryRefinement(index, story, scope.Plan, leaves, request.Adaptive ? 200 : 12, requireVerification: fresh, partialIncrement: request.Adaptive);
-                await SaveProgressiveStateAsync(indexKey, index, context, token);
+                await SaveStoryIndexAsync(indexKey, index, context, token);
                 var bound = BindStoryDependencyPins(index, story, scope.Plan, leaves);
                 var hasBoundIndex = JsonSerializer.Serialize(index) != JsonSerializer.Serialize(bound);
                 index = bound;
@@ -272,9 +311,16 @@ public sealed partial class SpecialistAgent
                 if (hasBoundIndex)
                 {
                     indexKey = BoundStoryIndexKey(baseIndexKey, indexDigest);
-                    await SaveProgressiveStateAsync(indexKey, index, context, token);
+                    await SaveStoryIndexAsync(indexKey, index, context, token);
                 }
                 var descriptions = leaves.ToDictionary(x => x.ProposalKey, x => x.Description);
+                if (reviewed != null)
+                {
+                    var previousBriefs = reviewed.Briefs.ToDictionary(t => t.ProposalKey);
+                    foreach (var item in index.Items)
+                        if (!reviewed.Corrections.ContainsKey(item.ProposalKey) && previousBriefs.TryGetValue(item.ProposalKey, out var priorBrief) &&
+                            CanReuseBrief(item, priorBrief)) descriptions[item.ProposalKey] = priorBrief.Description;
+                }
                 var pages = index.Items.Chunk(PlanningPageSize).ToArray();
                 var persisted = new HashSet<int>();
                 for (var number = 0; number < pages.Length; number++)
@@ -283,7 +329,7 @@ public sealed partial class SpecialistAgent
                     if (page is null) continue;
                     if (page.Payload.IndexDigest != indexDigest || !page.Payload.Descriptions.Keys.ToHashSet().SetEquals(pages[number].Select(x => x.ProposalKey)))
                         throw new InvalidOperationException("A retained increment page belongs to a different task index.");
-                    foreach (var (key, text) in page.Payload.Descriptions) descriptions.Add(key, text);
+                    foreach (var (key, text) in page.Payload.Descriptions) descriptions[key] = text;
                     persisted.Add(number);
                 }
                 var plan = scope.Plan with { DeliveryItems = [.. scope.Plan.DeliveryItems, .. leaves, .. index.Items] };
@@ -317,6 +363,15 @@ public sealed partial class SpecialistAgent
                 directionsDigest = request.DirectionsDigest, detailedStoryKeys = detailed.Order().ToArray(), scopeCoverage = scope.Coverage, taskConstraints,
                 reviewedDirectionsDigest = request.ReviewDirectionsDigest ?? request.DirectionsDigest,
                 reviewedAuthorityQuestions = assessment.AuthorityQuestions, planningFollowUps = assessment.FollowUps }, PlanningJson);
+            // Large drafts often assign the same long rules to dozens of leaves. Send each distinct rule once.
+            // Smaller drafts keep the original wire shape. Compact repeated rules when their assignment map alone is large.
+            if (taskConstraints.Count > 0 && JsonSerializer.SerializeToUtf8Bytes(taskConstraints).Length > IndexPageBytes)
+            {
+                var catalog = taskConstraints.Values.SelectMany(rules => rules).Distinct(StringComparer.Ordinal).ToArray();
+                var indexes = catalog.Select((rule, i) => (rule, i)).ToDictionary(pair => pair.rule, pair => pair.i);
+                payload["progressivePlanning"]!["taskConstraints"] = JsonSerializer.SerializeToNode(new {
+                    catalog, byTask = taskConstraints.ToDictionary(pair => pair.Key, pair => pair.Value.Select(rule => indexes[rule])) }, PlanningJson);
+            }
             return result with { Content = request.Phase == "Direction" ? "Recorded direction assessed against retained scope; the graph, criteria and task briefs remain unchanged." : detailed.Count == 0 ? "Complete approved scope outline ready for publication; execution detail is deferred to the next increment." :
                 "The requested increment has validated briefs. Future Stories remain visible scope and have not been detailed or marked complete.",
                 Artifact = result.Artifact with { Payload = JsonSerializer.SerializeToElement(payload) } };
@@ -351,12 +406,12 @@ public sealed partial class SpecialistAgent
         if (saved?.Payload.OutlineDigest != outlineDigest)
             throw new InvalidOperationException("A claimed detailed Story has no matching validated saved increment.");
         var indexKey = saved.Payload.HasBoundIndex ? BoundStoryIndexKey(baseKey, saved.Payload.IndexDigest) : baseKey;
-        var index = await context.Platform.ReadOperatingStateAsync<ProgressiveStoryIndex>(indexKey, token);
-        if (index is null || Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(index.Payload))) != saved.Payload.IndexDigest ||
-            !saved.Payload.ProposalKeys.SequenceEqual(index.Payload.Items.Select(x => x.ProposalKey)))
+        var index = await ReadStoryIndexAsync(indexKey, context, token);
+        if (index is null || Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(index))) != saved.Payload.IndexDigest ||
+            !saved.Payload.ProposalKeys.SequenceEqual(index.Items.Select(x => x.ProposalKey)))
             throw new InvalidOperationException("The saved increment's task index changed.");
         var items = new List<GameProposedWorkItemV1>(); var number = 0;
-        foreach (var page in index.Payload.Items.Chunk(PlanningPageSize))
+        foreach (var page in index.Items.Chunk(PlanningPageSize))
         {
             var brief = await context.Platform.ReadOperatingStateAsync<ProgressiveBriefPage>($"{indexKey}:page:{number++}", token);
             if (brief?.Payload.IndexDigest != saved.Payload.IndexDigest || !brief.Payload.Descriptions.Keys.ToHashSet().SetEquals(page.Select(x => x.ProposalKey)))
@@ -365,7 +420,7 @@ public sealed partial class SpecialistAgent
         }
         if (items.Any(x => x.ParentProposalKey != story) || EngineeringBriefIssues(items).Count > 0)
             throw new InvalidOperationException("A completed increment has invalid retained implementation briefs.");
-        if (index.Payload.TaskConstraints is { } selected)
+        if (index.TaskConstraints is { } selected)
             foreach (var entry in selected) taskConstraints.Add(entry.Key, entry.Value);
         return items;
     }
