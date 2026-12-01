@@ -36,7 +36,11 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
         var corrected = await fixture.RunAsync();
         Assert.Equal("approved", corrected.OutcomeCode);
         Assert.Equal(fixture.Source, corrected.Output.GetProperty("sourceCommitSha").GetString());
-        Assert.Equal("resolved", Assert.Single(corrected.Output.GetProperty("resolutions").EnumerateArray()).GetProperty("disposition").GetString());
+        var resolution = Assert.Single(corrected.Output.GetProperty("resolutions").EnumerateArray());
+        Assert.Equal("resolved", resolution.GetProperty("disposition").GetString());
+        Assert.Equal(Assert.Single(broken.Output.GetProperty("openFindingIds").EnumerateArray()).GetString(),
+            resolution.GetProperty("findingId").GetString());
+        Assert.Empty(corrected.Output.GetProperty("openFindingIds").EnumerateArray());
         Assert.Equal(11, corrected.Output.GetProperty("reusedSections").GetInt32());
         Assert.Equal(1, fixture.FileCalls);
         Assert.Equal(1, fixture.Decisions);
@@ -232,7 +236,7 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
             var targetMoved = Change == "target" || Change == "moved-during-review" && referenceReads == 2;
             var reference = new GitMergeReview(publication, repository, item.Id, "Review fixture", Source, null, "", [], [], "AwaitingValidation")
             {
-                ChangedFiles = files, TargetBranch = "story", TargetCommitSha = new string(targetMoved ? 'd' : 'b', 40),
+                ChangedFiles = files, SourceBranch = $"task/{item.Id:N}/{publication:N}", TargetBranch = "story", TargetCommitSha = new string(targetMoved ? 'd' : 'b', 40),
                 PatchDigest = Hash(patch), ImplementationEvidence = Change == "validation" ? [] :
                     [new("node --test audio.test.js", true, 0, targetSize == 0 ? "1 passed: ready-event contract" : new string('v', 4000))]
             };
