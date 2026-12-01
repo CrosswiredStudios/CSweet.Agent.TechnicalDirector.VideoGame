@@ -20,7 +20,8 @@ public sealed partial class SpecialistAgent
             var edited = previous.Corrections.ContainsKey(item.ProposalKey);
             var storyIndexes = story.AcceptanceCriteria.Select((c, i) => (c, i)).Where(x => item.AcceptanceCriteria.Contains(x.c)).ToArray();
             var checks = planningChecks.Select((c, i) => (c, i)).Where(x => item.AcceptanceCriteria.Contains(x.c)).ToArray();
-            if (setup != null && item.AcceptanceCriteria.Any(setup.IsSetupCriterion)) setupOwner ??= tasks.Count;
+            if (setup != null && (item.AcceptanceCriteria.Any(setup.IsSetupCriterion) ||
+                previous.Index.TaskConstraints?.GetValueOrDefault(item.ProposalKey)?.Contains(setup.SetupConstraint) == true)) setupOwner ??= tasks.Count;
             var extra = item.AcceptanceCriteria.Except(storyIndexes.Select(x => x.c)).Except(checks.Select(x => x.c))
                 .Where(c => setup?.IsSetupCriterion(c) != true).ToArray();
             var interactive = (item.InteractionCriteria ?? []).Select(i => item.AcceptanceCriteria[i]).ToHashSet();
@@ -68,9 +69,17 @@ public sealed partial class SpecialistAgent
                 InteractionCriteria = (old.InteractionCriteria ?? []).Concat(criteria.Select((c,n) => (c,n))
                     .Where(x => observed.Contains(x.c)).Select(x => x.n)).Distinct().Order().ToArray() };
         }).ToArray();
+        string[] ConstraintsFor(int index)
+        {
+            var original = prior.Index.TaskConstraints?.GetValueOrDefault(prior.Index.Items[sources[index]].ProposalKey) ?? [];
+            if (setup is null) return original;
+            var updated = revised.TaskConstraints?.GetValueOrDefault(revised.Items[index].ProposalKey) ?? [];
+            return updated.Contains(setup.SetupConstraint) ? original.Append(setup.SetupConstraint).Distinct().ToArray()
+                : original.Where(rule => rule != setup.SetupConstraint).ToArray();
+        }
         return revised with { Items = items,
             TaskConstraints = revised.Items.Select((t,i) => (t,i)).ToDictionary(x => items[x.i].ProposalKey,
-                x => prior.Index.TaskConstraints?.GetValueOrDefault(prior.Index.Items[sources[x.i]].ProposalKey) ?? []),
+                x => ConstraintsFor(x.i)),
             Coverage = revised.Coverage.Select(c => c with { ProposalKeys = c.ProposalKeys.Select(k => names[k]).ToArray() }).ToArray() };
     }
 

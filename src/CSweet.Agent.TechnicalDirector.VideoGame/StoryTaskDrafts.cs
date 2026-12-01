@@ -19,13 +19,13 @@ public sealed partial class SpecialistAgent
         VideoGameWorkItemTypeKeys.ResearchSpike, VideoGameWorkItemTypeKeys.CreativeReview];
 
     internal static ProjectStack? PendingRunnableSetup(ProjectStack? stack, bool? deliversRunnableBuild,
-        IReadOnlyList<GameProposedWorkItemV1> prior) =>
+        IReadOnlyList<GameProposedWorkItemV1> prior, IReadOnlyDictionary<string, string[]>? constraints = null) =>
         stack != null && deliversRunnableBuild != false && !prior.Any(item => item.AccountableRoleKey == VideoGameRoleKeys.Engineer &&
-            item.AcceptanceCriteria.Any(stack.IsSetupCriterion)) ? stack : null;
+            (item.AcceptanceCriteria.Any(stack.IsSetupCriterion) || constraints?.GetValueOrDefault(item.ProposalKey)?.Contains(stack.SetupConstraint) == true)) ? stack : null;
 
     internal static ProgressiveStoryIndex BindStoryTasks(StoryTaskDrafts draft, GameProposedWorkItemV1 story,
         IReadOnlyList<GameProposedWorkItemV1> prior, ProjectStack? setup = null, IReadOnlyList<string>? technicalConstraints = null,
-        IReadOnlyList<string>? planningChecks = null)
+        IReadOnlyList<string>? planningChecks = null, bool useReviewedSetupChecks = false)
     {
         if (draft.Tasks is not { Count: > 0 and <= 200 }) throw new InvalidOperationException("Supply one to 200 executable tasks.");
         string Key(int ordinal) => $"{story.ProposalKey}.task-{ordinal + 1}";
@@ -71,8 +71,11 @@ public sealed partial class SpecialistAgent
             var item = items[owner];
             constraints[item.ProposalKey] = constraints[item.ProposalKey].Append(setup.DecisionSummary).Distinct(StringComparer.Ordinal).ToArray();
             // Runnable setup is Code work. Its routing comes from the selected deliverable's purpose.
-            items[owner] = item with { WorkItemTypeKey = VideoGameWorkItemTypeKeys.Task,
-                AcceptanceCriteria = item.AcceptanceCriteria.Append(setup.SetupCriterion).Distinct(StringComparer.Ordinal).ToArray() };
+            if (useReviewedSetupChecks && item.AcceptanceCriteria.Count > 0)
+                constraints[item.ProposalKey] = constraints[item.ProposalKey].Append(setup.SetupConstraint).Distinct(StringComparer.Ordinal).ToArray();
+            else
+                item = item with { AcceptanceCriteria = item.AcceptanceCriteria.Append(setup.SetupCriterion).Distinct(StringComparer.Ordinal).ToArray() };
+            items[owner] = item with { WorkItemTypeKey = VideoGameWorkItemTypeKeys.Task };
         }
         return new(items, [new("description", items.Select(i => i.ProposalKey).ToArray()),
             .. owners.Select((keys, i) => new ScopeCoverage("criterion-" + i, keys))]) { TaskConstraints = constraints };

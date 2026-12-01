@@ -253,7 +253,10 @@ public sealed partial class SpecialistAgent
                 var fresh = index is null;
                 if (index is null && request.Adaptive)
                 {
-                    var setup = PendingRunnableSetup(stack, deliversRunnableBuild, leaves);
+                    var setup = PendingRunnableSetup(stack, deliversRunnableBuild, leaves, taskConstraints);
+                    var useReviewedSetupChecks = setup != null && reviewed != null && reviewed.Index.Items.Any(item =>
+                        reviewed.Index.TaskConstraints?.GetValueOrDefault(item.ProposalKey)?.Contains(setup.SetupConstraint) == true ||
+                        reviewed.Corrections.ContainsKey(item.ProposalKey) && item.AcceptanceCriteria.Any(setup.IsSetupCriterion));
                     // Stored slices from earlier releases have no deliverable flag. Preserve their engineer-owned
                     // setup inference without making a document-only Story manufacture an implementation task.
                     ProjectStack? SetupFor(StoryTaskDrafts value) =>
@@ -275,7 +278,7 @@ public sealed partial class SpecialistAgent
                     {
                         if (deliversRunnableBuild == false && value.SetupTaskIndex.HasValue)
                             throw new InvalidOperationException("This Story does not produce a runnable build. Leave setupTaskIndex null and assign the approved document or review deliverables.");
-                        var bound = BindStoryTasks(value, story, leaves, SetupFor(value), constraintCatalog, checks);
+                        var bound = BindStoryTasks(value, story, leaves, SetupFor(value), constraintCatalog, checks, useReviewedSetupChecks);
                         ValidateStoryRefinement(bound, story, scope.Plan, leaves, 200, requireVerification: true, partialIncrement: true);
                         return bound;
                     }
@@ -283,7 +286,7 @@ public sealed partial class SpecialistAgent
                         "Plan the requested Story as dependency-closed executable deliverables. Split recursively until each task has one independently verifiable outcome. " +
                         "If one result can be accepted while another is unfinished, split them even when they are sequential. Keep each result's focused test with it. " +
                         "Record only prerequisites whose output the task consumes, naming that result in the brief. Leave independent tasks ready in parallel. Choose one qualified author for each. " +
-                        (setup is null ? "Initial runnable setup is outside this Story. Keep its deliverables within the approved outcome. " : "For a Story delivering the first runnable build, set setupTaskIndex to the zero-based index of the game-engineer deliverable owning initial runnable setup. It will be published as a Code task. Keep restore, lockfile and the minimum runnable proof together. Verify the selected versions by restoring the committed lockfile from a clean checkout and launching a rendered frame before expanding behavior. Split later independently demonstrable behaviors. For a document or review deliverable use null and keep runnable setup for its owning Story. ") +
+                        (setup is null ? "Initial runnable setup is outside this Story. Keep its deliverables within the approved outcome. " : "For a Story delivering the first runnable build, set setupTaskIndex to the zero-based index of the game-engineer deliverable owning initial runnable setup. It will be published as a Code task. Keep restore, lockfile and the minimum runnable proof together. Verify the selected versions from a clean checkout and test the output delivered by this ticket. An initial static shell can be demonstrated before engine initialization or rendering on a later ticket. Split later independently demonstrable behaviors. For a document or review deliverable use null and keep runnable setup for its owning Story. ") +
                         "Select technicalConstraintIndexes only for rules that govern how this task is implemented or verified. Use [] if none apply. Later features and roadmap commitments belong with their owners. " +
                         "Select storyCriterionIndexes from the numbered accepted criteria. Cover each at least once. Add only distinct task-specific acceptance in additionalCriteria. " +
                         "interactionCriteria indexes refer to the selected Story criteria in the order you give, followed by additionalCriteria and selected planning checks. " +
@@ -369,7 +372,12 @@ public sealed partial class SpecialistAgent
             var output = scope.Plan with { DeliveryItems = [.. scope.Plan.DeliveryItems, .. leaves] };
             // A Story may refine a frozen outline that predates the project stack.
             if (request.Phase == "Story" && stack != null)
-                output = output with { TechnicalConstraints = stack.IncludeDecision(output.TechnicalConstraints) };
+            {
+                var constraints = stack.IncludeDecision(output.TechnicalConstraints);
+                if (taskConstraints.Values.Any(rules => rules.Contains(stack.SetupConstraint)) && !constraints.Contains(stack.SetupConstraint))
+                    constraints = [.. constraints, stack.SetupConstraint];
+                output = output with { TechnicalConstraints = constraints };
+            }
             if (request.Adaptive) output = output with { DeliveryItems = output.DeliveryItems.Select(item => IsPlanningContainer(item) ? item : BindCriteria(cycle.ApprovedPackageDigest, stories[item.ParentProposalKey!], item)).ToArray() };
             var result = CompletePlanningProposal(cycle, output, partialIncrement: request.Adaptive);
             var payload = JsonNode.Parse(result.Artifact!.Payload.GetRawText())!.AsObject();

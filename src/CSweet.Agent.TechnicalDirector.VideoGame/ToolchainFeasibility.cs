@@ -27,6 +27,9 @@ public sealed partial class SpecialistAgent
         [System.Text.Json.Serialization.JsonIgnore]
         public string SetupCriterion => "From a clean checkout, launch the entry point delivered by this ticket and verify its stated acceptance checks." + RestoreCriterion;
 
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string SetupConstraint => "Verify the setup ticket's stated outcome from a clean checkout." + RestoreCriterion;
+
         private string RestoreCriterion => string.IsNullOrWhiteSpace(Lockfile) ? "" : $" Commit {Lockfile} and verify a clean dependency restore.";
 
         public bool IsSetupCriterion(string text) => text == SetupCriterion ||
