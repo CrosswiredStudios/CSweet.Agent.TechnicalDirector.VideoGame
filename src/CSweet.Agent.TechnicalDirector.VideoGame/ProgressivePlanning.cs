@@ -289,6 +289,7 @@ public sealed partial class SpecialistAgent
                         (setup is null ? "Initial runnable setup is outside this Story. Keep its deliverables within the approved outcome. " : "For a Story delivering the first runnable build, set setupTaskIndex to the zero-based index of the game-engineer deliverable owning initial runnable setup. It will be published as a Code task. Keep restore, lockfile and the minimum runnable proof together. Verify the selected versions from a clean checkout and test the output delivered by this ticket. An initial static shell can be demonstrated before engine initialization or rendering on a later ticket. Split later independently demonstrable behaviors. For a document or review deliverable use null and keep runnable setup for its owning Story. ") +
                         "Select technicalConstraintIndexes only for rules that govern how this task is implemented or verified. Use [] if none apply. Later features and roadmap commitments belong with their owners. " +
                         "Select storyCriterionIndexes from the numbered accepted criteria. Cover each at least once. Add only distinct task-specific acceptance in additionalCriteria. " +
+                        "For a simple setup ticket, use the smallest clean build and smoke check that demonstrates the delivered artifact. An exclusion limits implementation scope. Require a new validator only when the approved requirements call for one. " +
                         "interactionCriteria indexes refer to the selected Story criteria in the order you give, followed by additionalCriteria and selected planning checks. " +
                         "Use earlierTaskIndexes for prerequisites in this response and priorTaskIndexes for prerequisites in the supplied prior tasks. " +
                         "Keep routine independent review and QA on the implementation task. Supply [] for empty lists.",
@@ -300,7 +301,7 @@ public sealed partial class SpecialistAgent
                     var corrections = reviewed?.Index.Items.Select((item,i) => (item,i)).Where(x => reviewed.Corrections.ContainsKey(x.item.ProposalKey))
                         .ToDictionary(x => x.i, x => reviewed.Corrections[x.item.ProposalKey]);
                     index = await ReviewSegmentationAsync(Generate, taskMessages, drafts, ValidateTasks, token, corrections, map => sourceMap = map,
-                        reviewed?.Index.Items.Select(t => t.ProposalKey).ToArray());
+                        reviewed?.Index.Items.Select(t => t.ProposalKey).ToArray(), reviewed?.Index.Items.Select(t => t.Description).ToArray());
                     if (reviewed != null) index = RetainReviewedKeys(index, reviewed, sourceMap!, story, setup);
                 }
                 index ??= await ReadPlanningPageAsync<ProgressiveStoryIndex>(Generate, messages, "next increment task index",

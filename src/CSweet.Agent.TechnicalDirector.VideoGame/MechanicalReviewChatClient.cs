@@ -80,7 +80,10 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
         {
             var guidance = "Review this ticket's changed behavior, its requirements and declared verification. " +
                 "Use applicable constraints to check how the change is implemented. Missing later roadmap deliverables " +
-                "do not establish a defect in this ticket. Report concrete defects introduced by the patch, including violations of applicable constraints.";
+                "do not establish a defect in this ticket. Report concrete defects introduced by the patch, including violations of applicable constraints. " +
+                "For a setup ticket, judge the delivered artifact and checks against the approved inputs and requirements. " +
+                "For each blocker identify the required behavior it breaks. Record optional hardening as an observation. " +
+                "Report a common cause once and grade each criterion against its own evidence.";
             if (schema.GetProperty("properties").TryGetProperty("criteria", out _))
             {
                 using var evidence = JsonDocument.Parse(input[1].Text!);

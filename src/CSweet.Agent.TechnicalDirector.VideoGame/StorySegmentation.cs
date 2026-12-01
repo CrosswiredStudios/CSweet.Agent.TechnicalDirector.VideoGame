@@ -25,7 +25,7 @@ public sealed partial class SpecialistAgent
         Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
         IReadOnlyList<ChatMessage> taskMessages, StoryTaskDrafts draft, Func<StoryTaskDrafts, ProgressiveStoryIndex> validate,
         CancellationToken token, IReadOnlyDictionary<int,string>? corrections = null, Action<IReadOnlyList<int>>? mapSources = null,
-        IReadOnlyList<string>? reviewedKeys = null)
+        IReadOnlyList<string>? reviewedKeys = null, IReadOnlyList<string>? reviewedDescriptions = null)
     {
         var original = validate(draft);
         var sources = draft.Tasks.Select((t, i) => new { t.Title, t.Description, t.AccountableRoleKey, checks = original.Items[i].AcceptanceCriteria,
@@ -130,7 +130,8 @@ public sealed partial class SpecialistAgent
             {
                 var (kind, index) = labels[i];
                 if (kind == "additional" && corrections?.ContainsKey(source) == true &&
-                    inventory.Groups[source].Any(p => p.ReplacedAdditionalCriterionIndexes?.Contains(index) == true)) continue;
+                    (inventory.Groups[source].Any(p => p.ReplacedAdditionalCriterionIndexes?.Contains(index) == true) ||
+                     inventory.Groups[source].Count == 1 && reviewedDescriptions?[source] == task.AdditionalCriteria[index])) continue;
                 var check = new SourceCheck(kind, source, index, original.Items[source].AcceptanceCriteria[i], task.InteractionCriteria.Contains(i));
                 // One owner of evidence suffices for a shared Story criterion.
                 int existing = kind == "story" && corrections is null ? checks.FindIndex(c => c.Kind == kind && c.Index == index) : -1;
@@ -219,9 +220,10 @@ public sealed partial class SpecialistAgent
                     var story = owned.Where(c => c.Kind == "story").ToArray();
                     var extra = owned.Where(c => c.Kind == "additional").ToArray();
                     var planning = owned.Where(c => c.Kind == "planning").ToArray();
-                    string[] test = part == null ? [] : [part.Test];
-                    var live = story.Select(c => c.Interactive).Concat(test.Select(_ => part!.ObserveInteraction))
-                        .Concat(extra.Concat(planning).Select(c => c.Interactive)).ToArray();
+                    string[] test = part == null || owned.Any(c => c.Text == part.Test) ? [] : [part.Test];
+                    bool Interactive(SourceCheck check) => check.Interactive || part is { ObserveInteraction: true } && check.Text == part.Test;
+                    var live = story.Select(Interactive).Concat(test.Select(_ => part!.ObserveInteraction))
+                        .Concat(extra.Concat(planning).Select(Interactive)).ToArray();
                     var browser = part?.BrowserVerification ?? parent.BrowserVerification;
                     if (browser == "none" && owned.Any(c => c.Interactive))
                         browser = parent.BrowserVerification;
