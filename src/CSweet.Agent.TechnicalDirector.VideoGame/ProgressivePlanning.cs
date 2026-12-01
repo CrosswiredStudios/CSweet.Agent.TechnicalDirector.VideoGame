@@ -192,7 +192,13 @@ public sealed partial class SpecialistAgent
                 Generate, projectMessages, sources, direction.Directions, token);
             if (assessment.Conflicts.Count > 0)
                 return AgentCoordinationTurnResult.Blocked("Current planning conflict requires resolution: " + string.Join("\n", assessment.Conflicts));
-            if (request.Adaptive) scope = scope with { Plan = await ExpandApproachingEpicsAsync(scope, request, context, Generate, messages, scopeKey, token) };
+            bool? deliversRunnableBuild = null;
+            if (request.Adaptive)
+            {
+                var expansion = await ExpandApproachingEpicsAsync(scope, request, context, Generate, messages, scopeKey, token);
+                scope = scope with { Plan = expansion.Plan };
+                deliversRunnableBuild = expansion.DeliversRunnableBuild;
+            }
             ReviewedStory? reviewed = null;
             if (request.Adaptive && request.Phase == "Story" && request.PreviousDraft is Guid previousId)
             {
@@ -247,7 +253,13 @@ public sealed partial class SpecialistAgent
                 var fresh = index is null;
                 if (index is null && request.Adaptive)
                 {
-                    var setup = leaves.Count == 0 ? stack : null;
+                    var setup = PendingRunnableSetup(stack, deliversRunnableBuild, leaves);
+                    // Stored slices from earlier releases have no deliverable flag. Preserve their engineer-owned
+                    // setup inference without making a document-only Story manufacture an implementation task.
+                    ProjectStack? SetupFor(StoryTaskDrafts value) =>
+                        deliversRunnableBuild == true || value.SetupTaskIndex.HasValue || value.Tasks?.Any(t =>
+                            t?.AccountableRoleKey == VideoGameRoleKeys.Engineer && t.WorkItemTypeKey == VideoGameWorkItemTypeKeys.Task) == true
+                            ? setup : null;
                     var checks = assessment.FollowUps.Where(f => f.ScopeKeys.Contains(story.ProposalKey) ||
                         story.ParentProposalKey is { } parent && f.ScopeKeys.Contains(parent)).Select(f => f.Check)
                         .Distinct().Where(check => !leaves.Any(leaf => leaf.AcceptanceCriteria.Contains(check))).ToArray();
@@ -261,7 +273,9 @@ public sealed partial class SpecialistAgent
                             priorTasks = leaves.Select((t, index) => new { index, t.Title, t.Description }) }, PlanningJson))];
                     ProgressiveStoryIndex ValidateTasks(StoryTaskDrafts value)
                     {
-                        var bound = BindStoryTasks(value, story, leaves, setup, constraintCatalog, checks);
+                        if (deliversRunnableBuild == false && value.SetupTaskIndex.HasValue)
+                            throw new InvalidOperationException("This Story does not produce a runnable build. Leave setupTaskIndex null and assign the approved document or review deliverables.");
+                        var bound = BindStoryTasks(value, story, leaves, SetupFor(value), constraintCatalog, checks);
                         ValidateStoryRefinement(bound, story, scope.Plan, leaves, 200, requireVerification: true, partialIncrement: true);
                         return bound;
                     }
@@ -269,14 +283,14 @@ public sealed partial class SpecialistAgent
                         "Plan the requested Story as dependency-closed executable deliverables. Split recursively until each task has one independently verifiable outcome. " +
                         "If one result can be accepted while another is unfinished, split them even when they are sequential. Keep each result's focused test with it. " +
                         "Record only prerequisites whose output the task consumes, naming that result in the brief. Leave independent tasks ready in parallel. Choose one qualified author for each. " +
-                        (setup is null ? "" : "Set setupTaskIndex to the zero-based index of the game-engineer deliverable owning initial runnable setup. It will be published as a Code task. Keep restore, lockfile and the minimum runnable proof together. Verify the selected versions by restoring the committed lockfile from a clean checkout and launching a rendered frame before expanding behavior. Split later independently demonstrable behaviors. ") +
+                        (setup is null ? "Initial runnable setup is outside this Story. Keep its deliverables within the approved outcome. " : "For a Story delivering the first runnable build, set setupTaskIndex to the zero-based index of the game-engineer deliverable owning initial runnable setup. It will be published as a Code task. Keep restore, lockfile and the minimum runnable proof together. Verify the selected versions by restoring the committed lockfile from a clean checkout and launching a rendered frame before expanding behavior. Split later independently demonstrable behaviors. For a document or review deliverable use null and keep runnable setup for its owning Story. ") +
                         "Select technicalConstraintIndexes only for rules that govern how this task is implemented or verified. Use [] if none apply. Later features and roadmap commitments belong with their owners. " +
                         "Select storyCriterionIndexes from the numbered accepted criteria. Cover each at least once. Add only distinct task-specific acceptance in additionalCriteria. " +
                         "interactionCriteria indexes refer to the selected Story criteria in the order you give, followed by additionalCriteria and selected planning checks. " +
                         "Use earlierTaskIndexes for prerequisites in this response and priorTaskIndexes for prerequisites in the supplied prior tasks. " +
                         "Keep routine independent review and QA on the implementation task. Supply [] for empty lists.",
                         value => ValidateTasks(value), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
-                    if (setup != null && drafts.SetupTaskIndex is null)
+                    if (SetupFor(drafts) != null && drafts.SetupTaskIndex is null)
                         drafts = drafts with { SetupTaskIndex = drafts.Tasks.ToList().FindIndex(t =>
                             t.AccountableRoleKey == VideoGameRoleKeys.Engineer && t.WorkItemTypeKey == VideoGameWorkItemTypeKeys.Task) };
                     IReadOnlyList<int>? sourceMap = null;

@@ -8,7 +8,7 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 public sealed partial class SpecialistAgent
 {
     internal const string PlanningAuthorityPolicy = """
-        In Sprint 1 include an engineer-owned, runnable first slice. Scope project setup, a clean restore and any lockfile required by the selected package manager into that slice once. Check existing project evidence first.
+        When the selected Story produces the first runnable slice, assign its implementation to an engineer. Document and creative-review Stories deliver document evidence. Scope project setup, a clean restore and any lockfile required by the selected package manager into that slice once. Check existing project evidence first.
         Before raising a blocker, identify the missing fact, its accountable role, the affected tasks,
         and the observable evidence that will close it. An implementation uncertainty within accepted scope
         belongs in an engineer-owned task. Example: choosing an exact dependency version within the Technical Director's stack,

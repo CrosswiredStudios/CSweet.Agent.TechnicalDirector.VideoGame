@@ -13,7 +13,7 @@ public sealed partial class SpecialistAgent
     internal sealed record RoadmapDraft(IReadOnlyList<RoadmapEpic> Epics, IReadOnlyList<string> FeasibilityFindings,
         IReadOnlyList<string> TechnicalConstraints, IReadOnlyList<string> OpenFeasibilityDecisions);
     internal sealed record StorySlice(string Title, string Outcome, IReadOnlyList<string> AcceptanceCriteria,
-        IReadOnlyList<int> EpicCriterionIndexes, IReadOnlyList<int> PrerequisiteIndexes);
+        IReadOnlyList<int> EpicCriterionIndexes, IReadOnlyList<int> PrerequisiteIndexes, bool? DeliversRunnableBuild = null);
     internal sealed record StorySlices(IReadOnlyList<StorySlice> Stories);
 
     // constraintSources are binding constraints and exclusions. They restrict work and are checked on the work
@@ -199,11 +199,12 @@ public sealed partial class SpecialistAgent
         return (await SaveProgressiveStateAsync(key, roadmap with { Coverage = coverage }, context, token)).Payload;
     }
 
-    private async Task<PlanningOutput> ExpandApproachingEpicsAsync(ProgressiveScopeIndex roadmap, ProgressivePlanningRequest request,
+    private async Task<(PlanningOutput Plan, bool? DeliversRunnableBuild)> ExpandApproachingEpicsAsync(ProgressiveScopeIndex roadmap, ProgressivePlanningRequest request,
         AgentRuntimeContext context, Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
         IReadOnlyList<ChatMessage> messages, string key, CancellationToken token)
     {
         var items = roadmap.Plan.DeliveryItems.ToList();
+        bool? deliversRunnableBuild = null;
         var selected = (request.DetailedStoryKeys ?? []).Append(request.StoryKey ?? "").ToArray();
         foreach (var epic in roadmap.Plan.DeliveryItems.Where(e => selected.Any(s => s.StartsWith(e.ProposalKey + ".story-", StringComparison.Ordinal))))
         {
@@ -213,12 +214,15 @@ public sealed partial class SpecialistAgent
                 throw new InvalidOperationException("The requested prior Story definition is missing.");
             var slices = saved?.Payload ?? await ReadPlanningPageAsync<StorySlices>(generate, messages, "approaching Epic",
                 "Split ONLY this approaching Epic into independently verifiable Stories. Keep a single Story when it suffices. Give each title, outcome, acceptanceCriteria, zero-based epicCriterionIndexes and earlier prerequisiteIndexes. " +
-                "Every Epic criterion must have an owner. One Story may be a research experiment. Epic: " + JsonSerializer.Serialize(epic, PlanningJson),
+                "Set deliversRunnableBuild for each Story based on its approved outcome. It is true when the team must produce a runnable game or technical proof, and false for document, review or research-only outcomes. Every Epic criterion must have an owner. One Story may be a research experiment. Epic: " + JsonSerializer.Serialize(epic, PlanningJson),
                 value => BindSlices(epic, value), MaximumPlanningPageCharacters, token);
             if (saved is null) slices = (await SaveProgressiveStateAsync(sliceKey, slices, context, token)).Payload;
-            items.AddRange(BindSlices(epic, slices));
+            var bound = BindSlices(epic, slices);
+            for (var i = 0; i < bound.Count; i++)
+                if (bound[i].ProposalKey == request.StoryKey) deliversRunnableBuild = slices.Stories[i].DeliversRunnableBuild;
+            items.AddRange(bound);
         }
-        return roadmap.Plan with { DeliveryItems = items };
+        return (roadmap.Plan with { DeliveryItems = items }, deliversRunnableBuild);
     }
 
     internal static GameProposedWorkItemV1 BindCriteria(string packageDigest, GameProposedWorkItemV1 story, GameProposedWorkItemV1 task)

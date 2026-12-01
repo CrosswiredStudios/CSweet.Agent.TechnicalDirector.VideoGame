@@ -8,6 +8,17 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 public sealed partial class ProgressivePlanningTests
 {
     [Fact]
+    public void Document_first_leaves_setup_available_until_an_engineer_owns_the_runnable_proof()
+    {
+        var report = Scope().Plan.DeliveryItems[1] with { AccountableRoleKey = VideoGameRoleKeys.Producer };
+        var stack = new SpecialistAgent.ProjectStack("WebGL2", "TypeScript", [], "Chromium target", "Launch the spike.", "package-lock.json");
+        Assert.Null(SpecialistAgent.PendingRunnableSetup(stack, false, []));
+        Assert.Equal(stack, SpecialistAgent.PendingRunnableSetup(stack, true, [report]));
+        var setup = report with { AccountableRoleKey = VideoGameRoleKeys.Engineer, AcceptanceCriteria = [stack.SetupCriterion] };
+        Assert.Null(SpecialistAgent.PendingRunnableSetup(stack, true, [report, setup]));
+    }
+
+    [Fact]
     public void Prism_break_binds_the_engineers_selected_setup_to_code_and_preserves_the_separate_research_spike()
     {
         var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "prism-break-setup-spike.json"));

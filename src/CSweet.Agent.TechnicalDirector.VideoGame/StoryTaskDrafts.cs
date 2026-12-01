@@ -18,6 +18,11 @@ public sealed partial class SpecialistAgent
     internal static readonly string[] ExecutableGameTypes = [VideoGameWorkItemTypeKeys.Task, VideoGameWorkItemTypeKeys.Bug,
         VideoGameWorkItemTypeKeys.ResearchSpike, VideoGameWorkItemTypeKeys.CreativeReview];
 
+    internal static ProjectStack? PendingRunnableSetup(ProjectStack? stack, bool? deliversRunnableBuild,
+        IReadOnlyList<GameProposedWorkItemV1> prior) =>
+        stack != null && deliversRunnableBuild != false && !prior.Any(item => item.AccountableRoleKey == VideoGameRoleKeys.Engineer &&
+            item.AcceptanceCriteria.Contains(stack.SetupCriterion)) ? stack : null;
+
     internal static ProgressiveStoryIndex BindStoryTasks(StoryTaskDrafts draft, GameProposedWorkItemV1 story,
         IReadOnlyList<GameProposedWorkItemV1> prior, ProjectStack? setup = null, IReadOnlyList<string>? technicalConstraints = null,
         IReadOnlyList<string>? planningChecks = null)
