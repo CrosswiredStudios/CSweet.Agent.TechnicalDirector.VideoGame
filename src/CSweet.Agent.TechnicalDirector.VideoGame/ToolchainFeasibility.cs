@@ -25,11 +25,12 @@ public sealed partial class SpecialistAgent
             constraints?.Contains(DecisionSummary) == true ? constraints : [.. constraints ?? [], DecisionSummary];
 
         [System.Text.Json.Serialization.JsonIgnore]
-        public string SetupCriterion => $"From a clean checkout, launch the entry point delivered by this ticket in the approved {Engine} / {Language} project and verify this ticket's output." + RestoreCriterion;
+        public string SetupCriterion => "From a clean checkout, launch the entry point delivered by this ticket and verify its stated acceptance checks." + RestoreCriterion;
 
         private string RestoreCriterion => string.IsNullOrWhiteSpace(Lockfile) ? "" : $" Commit {Lockfile} and verify a clean dependency restore.";
 
         public bool IsSetupCriterion(string text) => text == SetupCriterion ||
+            text == $"From a clean checkout, launch the entry point delivered by this ticket in the approved {Engine} / {Language} project and verify this ticket's output." + RestoreCriterion ||
             text == $"From a clean checkout, launch the approved Story's runnable slice using {Engine} and {Language}." + RestoreCriterion;
     }
 
