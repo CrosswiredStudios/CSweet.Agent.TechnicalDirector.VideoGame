@@ -1,6 +1,6 @@
-# Technical Director 6.15.18
+# Technical Director 6.15.19
 
-Runnable setup follows the first Story that delivers it. [Release notes](releases/6.15.18.md)
+Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 
 Ordinary assignments use the agent runtime. A deployment or an exact-candidate test can request its own Office VM. The reviewed `compute.start.v1` capability lets that task resume a retained workspace with its existing disk.
 

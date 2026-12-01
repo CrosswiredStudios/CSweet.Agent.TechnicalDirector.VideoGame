@@ -122,7 +122,7 @@ public sealed partial class SpecialistAgent
                 // One owner of evidence suffices for a shared Story criterion.
                 int existing = kind == "story" && corrections is null ? checks.FindIndex(c => c.Kind == kind && c.Index == index) : -1;
                 if (existing < 0) checks.Add(check);
-                else if (check.Interactive) checks[existing] = checks[existing] with { Interactive = true };
+                else if (check.Interactive && !checks[existing].Interactive) checks[existing] = check;
             }
         }
 
@@ -141,9 +141,19 @@ public sealed partial class SpecialistAgent
             }
         }
         var movableChecks = checks.Where(c => inventory.Groups[c.Source].Count > 0).ToArray();
+        string BrowserMode(int leaf) => leaves[leaf].Part?.BrowserVerification ?? draft.Tasks[leaves[leaf].Source].BrowserVerification;
+        int[] EvidenceOwners(SourceCheck check)
+        {
+            var siblings = replacements[check.Source].ToArray();
+            var capable = siblings.Where(i => BrowserMode(i) != "none").ToArray();
+            // If splitting removed the only observation mode, the chosen successor to the
+            // original deliverable inherits its validated evidence requirement.
+            return capable.Length == 0 ? siblings : capable;
+        }
         var ledger = new { leaves = leaves.Select((l, index) => new { index, source = l.Source, reviewedKey = reviewedKeys?[l.Source], title = l.Part?.Title ?? sources[l.Source].Title,
             test = l.Part?.Test, browserVerification = l.Part?.BrowserVerification ?? draft.Tasks[l.Source].BrowserVerification }),
-            checks = movableChecks.Select((c, index) => new { index, c.Source, c.Text, c.Interactive }),
+            checks = movableChecks.Select((c, index) => new { index, c.Source, c.Text, c.Interactive,
+                sourceEvidenceOwners = c.Interactive ? EvidenceOwners(c) : null }),
             corrections, affectedDependencies = affected.Select(edge => new { consumerSource = edge.Consumer, inputSource = edge.Input,
                 consumers = replacements[edge.Consumer], inputs = replacements[edge.Input] }) };
         ProgressiveStoryIndex? accepted = null;
@@ -155,7 +165,8 @@ public sealed partial class SpecialistAgent
             Omit empty rows and untouched edges. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.
             Return checkOwners: one leaf index per supplied check, in check order.
             Put each compound check on the downstream result that can verify the integrated prior work. Verification does not reassign
-            its prerequisites' implementation to that ticket. A check requiring runtime observation needs a browser-capable owner.
+            its prerequisites' implementation to that ticket. For interactive checks, choose a sourceEvidenceOwners index
+            or a downstream verifier with the required browser mode. A split successor can inherit its source's observation mode.
             """ + (corrections == null ? "" : " Apply the supplied Producer corrections to these routes. If a correction makes an old input unnecessary for a returned consumer, omit that edge and report it in obsoleteInputs [{consumerSource,inputSource,reason}]. Use the source numbers from affectedDependencies. Keep other required relations. Use reviewedKey to interpret the Producer's ticket references."), routing => {
                 if (routing.CheckOwners.Count != movableChecks.Length ||
                     routing.CheckOwners.Any(i => i < 0 || i >= leaves.Count))
@@ -170,7 +181,19 @@ public sealed partial class SpecialistAgent
                         throw new InvalidOperationException("Each route needs one distinct consumer and distinct earlier inputs. Each edge must touch a split part.");
                     inputsByLeaf[route.Consumer].AddRange(route.Inputs);
                 }
-                var owners = movableChecks.Zip(routing.CheckOwners).ToDictionary(pair => pair.First, pair => pair.Second);
+                var owners = new Dictionary<SourceCheck, int>();
+                foreach (var (check, suggested) in movableChecks.Zip(routing.CheckOwners))
+                {
+                    var owner = suggested;
+                    if (check.Interactive && BrowserMode(owner) == "none")
+                    {
+                        var candidates = EvidenceOwners(check);
+                        if (candidates.Length == 1) owner = candidates[0];
+                        else if (!candidates.Contains(owner))
+                            throw new InvalidOperationException($"For interactive check '{check.Text}', select a source evidence owner [{string.Join(", ", candidates)}] or a downstream browser-capable verifier.");
+                    }
+                    owners.Add(check, owner);
+                }
                 var tasks = new List<StoryTaskDraft>();
                 var ancestors = new List<HashSet<int>>();
                 for (int i = 0; i < leaves.Count; i++)
@@ -187,8 +210,8 @@ public sealed partial class SpecialistAgent
                     var live = story.Select(c => c.Interactive).Concat(test.Select(_ => part!.ObserveInteraction))
                         .Concat(extra.Concat(planning).Select(c => c.Interactive)).ToArray();
                     var browser = part?.BrowserVerification ?? parent.BrowserVerification;
-                    if (live.Contains(true) && browser == "none")
-                        throw new InvalidOperationException($"Leaf {i} cannot verify interactive evidence with browserVerification none; reassign the check.");
+                    if (browser == "none" && owned.Any(c => c.Interactive))
+                        browser = parent.BrowserVerification;
                     tasks.Add(parent with { Title = part?.Title ?? parent.Title, Description = part?.Test ?? parent.Description,
                         EarlierTaskIndexes = inputs, StoryCriterionIndexes = story.Select(c => c.Index).ToArray(),
                         AdditionalCriteria = [..test, ..extra.Select(c => c.Text)], PlanningCheckIndexes = planning.Select(c => c.Index).ToArray(),
