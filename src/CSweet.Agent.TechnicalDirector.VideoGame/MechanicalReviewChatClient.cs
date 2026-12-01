@@ -83,7 +83,9 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
                 "do not establish a defect in this ticket. Report concrete defects introduced by the patch, including violations of applicable constraints. " +
                 "For a setup ticket, judge the delivered artifact and checks against the approved inputs and requirements. " +
                 "For each blocker identify the required behavior it breaks. Record optional hardening as an observation. " +
-                "Report a common cause once and grade each criterion against its own evidence.";
+                "Report a common cause once and grade each criterion against its own evidence. " +
+                "Write the ticket summary in two short sentences: name the most important remaining change and the check that demonstrates it. " +
+                "On re-review, say which earlier correction you verified. Put detailed receipts in the criterion evidence.";
             if (schema.GetProperty("properties").TryGetProperty("criteria", out _))
             {
                 using var evidence = JsonDocument.Parse(input[1].Text!);
