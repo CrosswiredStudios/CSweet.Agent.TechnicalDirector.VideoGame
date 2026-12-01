@@ -1,4 +1,6 @@
-# Technical Director 6.15.19
+# Technical Director 6.15.20
+
+Victor can change a returned ticket's owner and verify the setup ticket from a clean checkout within its own scope. [Release notes](releases/6.15.20.md)
 
 Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 

@@ -58,6 +58,10 @@ public sealed partial class ProgressivePlanningTests
             Assert.Equal(2, bound.Items.Count);
             Assert.Equal(stack.SetupCriterion, bound.Items[0].AcceptanceCriteria.Last());
             Assert.StartsWith("From a clean checkout, launch", stack.SetupCriterion);
+            var legacy = $"From a clean checkout, launch the approved Story's runnable slice using {stack.Engine} and {stack.Language}." +
+                (lockfile == null ? "" : $" Commit {lockfile} and verify a clean dependency restore.");
+            Assert.True(stack.IsSetupCriterion(legacy));
+            Assert.Null(SpecialistAgent.PendingRunnableSetup(stack, true, [bound.Items[0] with { AcceptanceCriteria = [legacy] }]));
             Assert.Equal(lockfile is not null, stack.SetupCriterion.Contains("example.lock"));
             Assert.DoesNotContain(bound.Items[0].AcceptanceCriteria, c => c.Contains("soundtrack"));
             Assert.Contains("The scene opens.", bound.Items[0].AcceptanceCriteria);

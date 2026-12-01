@@ -298,7 +298,7 @@ public sealed partial class SpecialistAgent
                         .ToDictionary(x => x.i, x => reviewed.Corrections[x.item.ProposalKey]);
                     index = await ReviewSegmentationAsync(Generate, taskMessages, drafts, ValidateTasks, token, corrections, map => sourceMap = map,
                         reviewed?.Index.Items.Select(t => t.ProposalKey).ToArray());
-                    if (reviewed != null) index = RetainReviewedKeys(index, reviewed, sourceMap!, story);
+                    if (reviewed != null) index = RetainReviewedKeys(index, reviewed, sourceMap!, story, setup);
                 }
                 index ??= await ReadPlanningPageAsync<ProgressiveStoryIndex>(Generate, messages, "next increment task index",
                     "Refine ONLY the requested Story into a concise dependency-closed index of small tasks. Return items and coverage. " +

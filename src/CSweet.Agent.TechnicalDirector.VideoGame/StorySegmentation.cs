@@ -5,7 +5,11 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 public sealed partial class SpecialistAgent
 {
-    internal sealed record OutcomePart(string Title, string Test, string BrowserVerification, bool ObserveInteraction);
+    internal sealed record OutcomePart(string Title, string Test, string BrowserVerification, bool ObserveInteraction)
+    {
+        public string? AccountableRoleKey { get; init; }
+        public IReadOnlyList<int>? ReplacedAdditionalCriterionIndexes { get; init; }
+    }
     internal sealed record OutcomeInventory(IReadOnlyList<IReadOnlyList<OutcomePart>> Groups);
     internal sealed record OutcomeSplit(int SourceIndex, IReadOnlyList<OutcomePart> Parts);
     internal sealed record OutcomeEdits(IReadOnlyList<OutcomeSplit> Splits);
@@ -24,7 +28,7 @@ public sealed partial class SpecialistAgent
         IReadOnlyList<string>? reviewedKeys = null)
     {
         var original = validate(draft);
-        var sources = draft.Tasks.Select((t, i) => new { t.Title, t.Description, checks = original.Items[i].AcceptanceCriteria,
+        var sources = draft.Tasks.Select((t, i) => new { t.Title, t.Description, t.AccountableRoleKey, checks = original.Items[i].AcceptanceCriteria,
             t.EarlierTaskIndexes }).ToArray();
         const string reviewPolicy = """
             Review the provisional task graph before writing briefs. Inventory every independently testable change inside each source.
@@ -63,13 +67,20 @@ public sealed partial class SpecialistAgent
                 if (value.Groups.Count != targets.Length || value.Groups.Any(g => g is not { Count: > 0 }))
                     throw new InvalidOperationException("Supply at least one replacement per returned ticket in order.");
                 var groups = sources.Select(_ => (IReadOnlyList<OutcomePart>)Array.Empty<OutcomePart>()).ToArray();
-                for (int i = 0; i < targets.Length; i++) groups[targets[i]] = value.Groups[i];
+                for (int i = 0; i < targets.Length; i++)
+                {
+                    var source = targets[i];
+                    groups[source] = value.Groups[i];
+                    var replaced = groups[source].SelectMany(p => p?.ReplacedAdditionalCriterionIndexes ?? []).ToArray();
+                    if (replaced.Distinct().Count() != replaced.Length || replaced.Any(n => n < 0 || n >= draft.Tasks[source].AdditionalCriteria.Count))
+                        throw new InvalidOperationException("Replace a supplied local acceptance index at most once on its own returned ticket.");
+                }
                 return new(groups);
             }
             var edits = await ReadPlanningPageAsync<OutcomeInventory>(generate, [.. taskMessages,
                 new(ChatRole.User, "Tickets returned by the Producer: " + JsonSerializer.Serialize(targets.Select(i =>
-                    new { original = sources[i], correction = corrections[i] }), PlanningJson))], "targeted ticket revisions",
-                "Revise only the returned tickets. " + reviewPolicy + " Return groups in the supplied ticket order. Give one replacement for a corrected single outcome, or several for a real bundle. Address each correction and retain all applicable requirements.",
+                    new { original = sources[i], correction = corrections[i], localAcceptance = draft.Tasks[i].AdditionalCriteria.Select((text, index) => new { index, text }) }), PlanningJson))], "targeted ticket revisions",
+                "Revise only the returned tickets. " + reviewPolicy + " Return groups in the supplied ticket order. Give one replacement for a corrected single outcome, or several for a real bundle. If ownership changes, set accountableRoleKey on the replacement to the role responsible for the corrected outcome. Otherwise omit it to keep the existing owner. For a static shell, verify restore, build and launch of that shell; keep rendering and gameplay proof on their owning tasks. If the correction supersedes a localAcceptance check, put its index in replacedAdditionalCriterionIndexes on the part whose test replaces it. Preserve all applicable requirements; approved Story criteria and planning checks are retained separately.",
                 value => ValidateInventory(ExpandCorrections(value)), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
             inventory = ExpandCorrections(edits);
         }
@@ -118,6 +129,8 @@ public sealed partial class SpecialistAgent
             for (int i = 0; i < labels.Length; i++)
             {
                 var (kind, index) = labels[i];
+                if (kind == "additional" && corrections?.ContainsKey(source) == true &&
+                    inventory.Groups[source].Any(p => p.ReplacedAdditionalCriterionIndexes?.Contains(index) == true)) continue;
                 var check = new SourceCheck(kind, source, index, original.Items[source].AcceptanceCriteria[i], task.InteractionCriteria.Contains(i));
                 // One owner of evidence suffices for a shared Story criterion.
                 int existing = kind == "story" && corrections is null ? checks.FindIndex(c => c.Kind == kind && c.Index == index) : -1;
@@ -213,6 +226,7 @@ public sealed partial class SpecialistAgent
                     if (browser == "none" && owned.Any(c => c.Interactive))
                         browser = parent.BrowserVerification;
                     tasks.Add(parent with { Title = part?.Title ?? parent.Title, Description = part?.Test ?? parent.Description,
+                        AccountableRoleKey = corrections?.ContainsKey(source) == true && part?.AccountableRoleKey is { } role ? role : parent.AccountableRoleKey,
                         EarlierTaskIndexes = inputs, StoryCriterionIndexes = story.Select(c => c.Index).ToArray(),
                         AdditionalCriteria = [..test, ..extra.Select(c => c.Text)], PlanningCheckIndexes = planning.Select(c => c.Index).ToArray(),
                         InteractionCriteria = Enumerable.Range(0, live.Length).Where(j => live[j]).ToArray(), BrowserVerification = browser });

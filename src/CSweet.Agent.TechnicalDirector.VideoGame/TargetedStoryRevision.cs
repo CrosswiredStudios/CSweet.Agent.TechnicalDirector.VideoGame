@@ -20,9 +20,9 @@ public sealed partial class SpecialistAgent
             var edited = previous.Corrections.ContainsKey(item.ProposalKey);
             var storyIndexes = story.AcceptanceCriteria.Select((c, i) => (c, i)).Where(x => item.AcceptanceCriteria.Contains(x.c)).ToArray();
             var checks = planningChecks.Select((c, i) => (c, i)).Where(x => item.AcceptanceCriteria.Contains(x.c)).ToArray();
-            if (setup != null && item.AcceptanceCriteria.Contains(setup.SetupCriterion)) setupOwner ??= tasks.Count;
+            if (setup != null && item.AcceptanceCriteria.Any(setup.IsSetupCriterion)) setupOwner ??= tasks.Count;
             var extra = item.AcceptanceCriteria.Except(storyIndexes.Select(x => x.c)).Except(checks.Select(x => x.c))
-                .Where(c => c != setup?.SetupCriterion).ToArray();
+                .Where(c => setup?.IsSetupCriterion(c) != true).ToArray();
             var interactive = (item.InteractionCriteria ?? []).Select(i => item.AcceptanceCriteria[i]).ToHashSet();
             var ordered = storyIndexes.Select(x => x.c).Concat(extra).Concat(checks.Select(x => x.c));
             var rules = previous.Index.TaskConstraints?.GetValueOrDefault(item.ProposalKey) ?? [];
@@ -42,7 +42,7 @@ public sealed partial class SpecialistAgent
     }
 
     private static ProgressiveStoryIndex RetainReviewedKeys(ProgressiveStoryIndex revised, ReviewedStory prior,
-        IReadOnlyList<int> sources, GameProposedWorkItemV1 story)
+        IReadOnlyList<int> sources, GameProposedWorkItemV1 story, ProjectStack? setup)
     {
         var issued = prior.Index.Items.Select(t => t.ProposalKey).ToHashSet();
         var names = new Dictionary<string,string>();
@@ -60,7 +60,8 @@ public sealed partial class SpecialistAgent
             var dependencies = item.DependencyProposalKeys.Select(k => names.GetValueOrDefault(k, k)).ToArray();
             if (prior.Corrections.ContainsKey(old.ProposalKey))
                 return item with { ProposalKey = names[item.ProposalKey], DependencyProposalKeys = dependencies };
-            var additional = item.AcceptanceCriteria.Except(old.AcceptanceCriteria).ToArray();
+            var hasSetup = setup != null && old.AcceptanceCriteria.Any(setup.IsSetupCriterion);
+            var additional = item.AcceptanceCriteria.Except(old.AcceptanceCriteria).Where(c => !hasSetup || c != setup!.SetupCriterion).ToArray();
             var criteria = old.AcceptanceCriteria.Concat(additional).ToArray();
             var observed = (item.InteractionCriteria ?? []).Select(n => item.AcceptanceCriteria[n]).ToHashSet();
             return old with { DependencyProposalKeys = dependencies, AcceptanceCriteria = criteria,
@@ -74,7 +75,8 @@ public sealed partial class SpecialistAgent
     }
 
     private static bool CanReuseBrief(GameProposedWorkItemV1 current, GameProposedWorkItemV1 prior) =>
-        current.Title == prior.Title && current.AcceptanceCriteria.SequenceEqual(prior.AcceptanceCriteria) &&
+        current.Title == prior.Title && current.AccountableRoleKey == prior.AccountableRoleKey &&
+        current.AcceptanceCriteria.SequenceEqual(prior.AcceptanceCriteria) &&
         current.DependencyProposalKeys.ToHashSet().SetEquals(prior.DependencyProposalKeys) &&
         (current.InteractionCriteria ?? []).SequenceEqual(prior.InteractionCriteria ?? []);
 }
