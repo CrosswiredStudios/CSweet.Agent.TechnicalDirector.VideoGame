@@ -15,6 +15,23 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly Guid Reviewer = Guid.Parse("00000000-0000-0000-0000-000000000001");
 
+    [Theory]
+    [InlineData("changed-task-branch", "rejected")]
+    [InlineData("other-conflict", "blocked")]
+    public async Task Stale_publication_returns_to_its_author_before_code_review(string change, string expected)
+    {
+        var fixture = new ReviewFixture(2, 0) { Change = change };
+        var outcome = await fixture.RunAsync();
+        Assert.Equal(expected, outcome.OutcomeCode);
+        Assert.Equal(0, fixture.Decisions);
+        if (expected == "rejected")
+        {
+            Assert.False(outcome.Output.GetProperty("reviewPerformed").GetBoolean());
+            Assert.Equal(fixture.Source, Assert.Single(outcome.Evidence).Value);
+            Assert.Contains("publish its current tip", Assert.Single(outcome.Diagnostics));
+        }
+    }
+
     [Fact]
     public async Task PrismBreakReworkAndRestartReuseOnlyUnchangedFileEvidence()
     {
@@ -179,7 +196,14 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
             runtime.RegisterCapability<WorkItemReference, WorkItem>(WorkManagementCapabilityNames.ItemRead, (_, _) =>
                 Task.FromResult(Change == "planning" ? item with { PlanningRevision = 2,
                     Planning = planning with { Constraints = ["Retain the event name."] } } : item));
-            runtime.RegisterCapability<ReviewGitMergeRequest, GitMergeReview>(GitMergeCapabilities.Review, (r, _) => Task.FromResult(Read(r)));
+            runtime.RegisterCapability<ReviewGitMergeRequest, GitMergeReview>(GitMergeCapabilities.Review, (r, _) =>
+            {
+                if (Change is "changed-task-branch" or "other-conflict")
+                    throw new PlatformCapabilityException(GitMergeCapabilities.Review, PlatformCapabilityErrorCode.Conflict,
+                        JsonSerializer.Serialize(new { code = "Conflict", error = Change == "changed-task-branch"
+                            ? "The task branch changed; publish and review its current commit." : "Review is temporarily unavailable." }));
+                return Task.FromResult(Read(r));
+            });
             runtime.RegisterCapability<JsonElement, JsonElement>(PlatformCapabilities.LlmChatStream, async (r, ct) =>
             {
                 var messages = r.GetProperty("messages").EnumerateArray().ToArray();
@@ -308,6 +332,10 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
             Assert.True(configured.Succeeded, configured.Error);
             var delivery = Change == "planning" ? assignment with { PlanningRevision = 2,
                 Input = JsonSerializer.SerializeToElement(assignment.Input.Deserialize<WorkExecutionInputV1>(Json)! with { PlanningRevision = 2 }, Json) } : assignment;
+            if (Change is "changed-task-branch" or "other-conflict")
+                delivery = delivery with { PriorOutcomes = [new(Guid.NewGuid(), Guid.NewGuid(),
+                    WorkExecutionDispositions.Completed, "code-published", "Published the verified task.",
+                    JsonSerializer.SerializeToElement(new { CommitSha = Source }), [new("commit", "Published source", Source)], [])] };
             var work = await host.ExecuteCapabilityAsync(WorkManagementCapabilityNames.ExecutionRun, delivery);
             Assert.True(work.Succeeded, work.Error);
             return work.Value!.Value.Deserialize<WorkExecutionOutcomeV1>(Json)!;

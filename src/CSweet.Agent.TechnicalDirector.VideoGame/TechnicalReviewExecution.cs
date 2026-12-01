@@ -32,6 +32,22 @@ public sealed partial class SpecialistAgent
                     throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel")))), token);
         }
         catch (OperationCanceledException) { throw; }
+        catch (PlatformCapabilityException error) when (error.Capability == GitMergeCapabilities.Review &&
+            error.Code == PlatformCapabilityErrorCode.Conflict && IsTaskBranchChanged(error.Message))
+        {
+            const string direction = "The published commit no longer matches this task branch. Validate and publish its current tip, then send that commit for technical review.";
+            var publication = assignment.PriorOutcomes?.LastOrDefault(x => x.Disposition == WorkExecutionDispositions.Completed &&
+                x.OutcomeCode == "code-published");
+            var commits = publication?.Evidence?.Where(x => x.Kind == "commit").Select(x => x.Value).Distinct().ToArray();
+            if (commits is not [var sha] || sha is not { Length: 40 or 64 } || !sha.All(Uri.IsHexDigit))
+                return AgentWorkResult.Success(ReviewBlockedOutcome(assignment, direction));
+            // The platform refused the submission before code review. Return it to its author;
+            // only a subsequent independent review can accept the new publication.
+            return AgentWorkResult.Success(new WorkExecutionOutcomeV1(assignment.StageExecutionId, assignment.AttemptId,
+                WorkExecutionDispositions.Completed, "rejected", direction,
+                JsonSerializer.SerializeToElement(new { sourceCommitSha = sha, reviewPerformed = false, findings = new[] { direction } }),
+                [new("commit", "Stale submitted source", sha)], [direction]));
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             var reason = error switch
@@ -43,6 +59,20 @@ public sealed partial class SpecialistAgent
             return AgentWorkResult.Success(ReviewBlockedOutcome(assignment, reason));
         }
     }
+    private static bool IsTaskBranchChanged(string message)
+    {
+        const string conflict = "The task branch changed; publish and review its current commit.";
+        if (message == conflict) return true;
+        try
+        {
+            using var details = JsonDocument.Parse(message);
+            return details.RootElement.ValueKind == JsonValueKind.Object &&
+                details.RootElement.TryGetProperty("error", out var error) &&
+                error.ValueKind == JsonValueKind.String && error.GetString() == conflict;
+        }
+        catch (JsonException) { return false; }
+    }
+
     internal static WorkExecutionOutcomeV1 ReviewBlockedOutcome(WorkExecutionAssignment assignment, string reason)
     {
         const string suffix = "… [Full review-processing error is retained in output.reviewProcessingError and diagnostics.]";

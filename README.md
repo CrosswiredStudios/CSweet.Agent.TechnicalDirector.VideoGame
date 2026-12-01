@@ -1,6 +1,6 @@
-# Technical Director 6.15.23
+# Technical Director 6.15.24
 
-Victor keeps setup acceptance focused on the delivered artifact and carries findings across correction branches. [Release notes](releases/6.15.23.md)
+Victor keeps setup acceptance focused on the delivered artifact and carries findings across correction branches. [Release notes](releases/6.15.24.md)
 
 Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 
