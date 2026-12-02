@@ -1,6 +1,6 @@
-# Technical Director 6.15.24
+# Technical Director 6.15.27
 
-Victor keeps setup acceptance focused on the delivered artifact and carries findings across correction branches. [Release notes](releases/6.15.24.md)
+Victor reuses review evidence and checks browser interactions against the submitted source. [Release notes](releases/6.15.27.md)
 
 Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 

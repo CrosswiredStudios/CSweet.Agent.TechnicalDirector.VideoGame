@@ -15,6 +15,77 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly Guid Reviewer = Guid.Parse("00000000-0000-0000-0000-000000000001");
 
+    [TicketReplayFact, Trait("Category", "LocalInference")]
+    public async Task Replay_published_ticket_with_local_model()
+    {
+        var input = JsonDocument.Parse(await File.ReadAllTextAsync(Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE")!)).RootElement;
+        using var model = new LocalReviewModel();
+        var fixture = new ReviewFixture(2, 0, model.ReplyAsync, input);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await fixture.RunAsync();
+        output.WriteLine(JsonSerializer.Serialize(new { result.OutcomeCode, result.Summary, result.Diagnostics, model.Calls,
+            model.InputTokens, model.OutputTokens, fixture.TransportReads, fixture.PromptCharacters,
+            elapsedSeconds = clock.Elapsed.TotalSeconds, result.Output }, Json));
+        Assert.Contains(result.OutcomeCode, new[] { "approved", "rejected" });
+        Assert.Equal(input.GetProperty("patch").GetString()!.Length, result.Output.GetProperty("coveredCharacters").GetInt32());
+        if (Environment.GetEnvironmentVariable("CSWEET_REVIEW_EXPECTED_OUTCOME") is { Length: > 0 } expected)
+            Assert.Equal(expected, result.OutcomeCode);
+    }
+
+    [Theory]
+    [InlineData("same-capture", true)]
+    [InlineData("other-build", false)]
+    [InlineData("opposite-side", false)]
+    [InlineData("prose", false)]
+    public async Task Prism_Breaker_identical_QA_sections_preserve_the_independent_source_rejection(string variant, bool reuse)
+    {
+        var fixture = new ReviewFixture(3, 0);
+        fixture.PublishObservationCopies(variant);
+        var outcome = await fixture.RunAsync();
+        Assert.Equal("rejected", outcome.OutcomeCode);
+        Assert.Contains("suspended", string.Join(" ", outcome.Diagnostics));
+        Assert.Equal(reuse, fixture.FileCalls < outcome.Output.GetProperty("sectionCount").GetInt32());
+        Assert.True(fixture.LowEffortRecordCalls > 0);
+        Assert.Equal(0, fixture.LowEffortOtherCalls);
+        Assert.Equal(1, fixture.Decisions);
+    }
+
+    [Fact]
+    public async Task Prism_Breaker_review_sees_the_listener_and_negative_assertion_at_the_final_decision()
+    {
+        var patch = "diff --git a/input.ts b/input.ts\n@@ -0,0 +1 @@\n+window.addEventListener('keydown', launch);\n" +
+            "diff --git a/test.mjs b/test.mjs\n@@ -0,0 +1 @@\n+if (entry.launchCount === 0) assertIdle(entry);\n";
+        var (_, assignment) = WorkflowReviewAssignmentTests.Create("technical-review", "game-technical-director");
+        var planning = assignment.Planning! with { Requirements = ["Keyboard input is scoped to the canvas."],
+            AcceptanceCriteria = ["The no-trigger case stays idle."], Verifications = [new("browser-interaction") { CriterionIndexes = [0] }] };
+        var candidate = JsonSerializer.SerializeToElement(new { title = "Canvas input", patch, source = new string('a', 40),
+            target = new string('b', 40), files = new[] { "input.ts", "test.mjs" }, planning,
+            validations = new[] { new GitValidationResult("node .csweet/browser-scenarios.cjs dist", true, 0, "PASS") } }, Json);
+        var fixture = new ReviewFixture(2, 0, (request, token) =>
+        {
+            var prompt = JsonSerializer.Deserialize<JsonElement>(request.GetProperty("messages")[1].GetProperty("text").GetString()!);
+            object judgment;
+            if (prompt.TryGetProperty("page", out _))
+                judgment = new { summary = "Source and test supplied.", blockingFindings = Array.Empty<object>(),
+                    observations = Array.Empty<string>(), questions = Array.Empty<string>() };
+            else
+            {
+                var snippets = string.Join("\n", prompt.GetProperty("interactionSourceExcerpts").EnumerateArray().Select(s => s.GetProperty("text").GetString()));
+                Assert.Contains("window.addEventListener", snippets);
+                Assert.Contains("if (entry.launchCount === 0)", snippets);
+                judgment = new { summary = "Global keyboard listener and conditional idle check need correction.",
+                    additionalFindings = Array.Empty<object>(), resolutions = Array.Empty<object>(),
+                    criteria = new[] { new { satisfied = false, evidence = "Keyboard input is global. The idle check is skipped when the ball has launched.",
+                        evidenceOffsets = prompt.GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("offset").GetInt32()).ToArray() } } };
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { role = "assistant", text = JsonSerializer.Serialize(judgment, Json) }));
+        }, candidate);
+        var outcome = await fixture.RunAsync();
+        Assert.True(outcome.OutcomeCode == "rejected", outcome.Summary + " " + string.Join(" ", outcome.Diagnostics));
+        Assert.Equal(1, fixture.Decisions);
+        Assert.Contains("idle check", outcome.Diagnostics.Single());
+    }
+
     [Theory]
     [InlineData("changed-task-branch", "rejected")]
     [InlineData("other-conflict", "blocked")]
@@ -179,13 +250,17 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
         public string Change { get; set; } = "";
         public string Source { get; private set; } = "";
         public int FileCalls, SummaryCalls, Decisions, TransportReads, PromptCharacters, Peak;
+        public int LowEffortRecordCalls, LowEffortOtherCalls;
 
-        public ReviewFixture(int fileCount, int targetSize, Func<JsonElement, CancellationToken, Task<JsonElement>>? inference = null)
+        private readonly JsonElement? _candidate;
+        public ReviewFixture(int fileCount, int targetSize, Func<JsonElement, CancellationToken, Task<JsonElement>>? inference = null, JsonElement? candidate = null)
         {
+            _candidate = candidate;
             this.targetSize = targetSize;
             files = ["audio.js", "consumer.js", .. Enumerable.Range(2, fileCount - 2).Select(i => $"module-{i}.js")];
             var (request, input) = WorkflowReviewAssignmentTests.Create("technical-review", "game-technical-director");
             var planning = input.Planning! with { Requirements = ["Signal audio availability."], AcceptanceCriteria = [Criterion] };
+            if (candidate is { } original) planning = original.GetProperty("planning").Deserialize<WorkItemPlanningSpecification>(Json)!;
             var plan = Guid.NewGuid();
             assignment = request with { PlanningRevision = 1, DeliveryPlanId = plan,
                 Input = JsonSerializer.SerializeToElement(input with { Planning = planning }, Json) };
@@ -211,11 +286,19 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
                 PromptCharacters += size;
                 Peak = Math.Max(Peak, size);
                 var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
+                if (r.TryGetProperty("reasoningEffort", out var effort) &&
+                    effort.Deserialize<Microsoft.Extensions.AI.ReasoningEffort?>() == Microsoft.Extensions.AI.ReasoningEffort.Low)
+                {
+                    if (prompt.TryGetProperty("page", out var lowPage) && lowPage.GetProperty("file").GetString()!.StartsWith("a/docs/qa/", StringComparison.Ordinal))
+                        LowEffortRecordCalls++;
+                    else LowEffortOtherCalls++;
+                }
                 if (prompt.TryGetProperty("page", out var page))
                 {
                     FileCalls++;
                     Assert.DoesNotContain("implementationEvidence", prompt.GetRawText());
-                    Assert.Single(page.GetProperty("text").GetString()!.Split("diff --git ").Skip(1));
+                    if (page.GetProperty("offset").GetInt32() == 0 && page.GetProperty("file").GetString() != "(patch)")
+                        Assert.Single(page.GetProperty("text").GetString()!.Split("diff --git ").Skip(1));
                 }
                 else if (prompt.TryGetProperty("notes", out _)) SummaryCalls++;
                 else Decisions++;
@@ -223,6 +306,12 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
                 return JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(Answer(prompt), Json), role = "assistant" });
             });
             Publish(false);
+            if (candidate is { } supplied)
+            {
+                patch = supplied.GetProperty("patch").GetString()!;
+                Source = supplied.GetProperty("source").GetString()!;
+                files = supplied.GetProperty("files").Deserialize<string[]>()!;
+            }
         }
 
         public void Publish(bool fixedAudio)
@@ -253,15 +342,35 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
 
         private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
+        public void PublishObservationCopies(string variant)
+        {
+            files[1] = "docs/qa/input.md";
+            files[2] = "docs/qa/render.md";
+            Publish(false);
+            foreach (var file in files.Skip(1))
+            {
+                var second = file == files[2];
+                var side = second && variant == "opposite-side" ? '-' : '+';
+                var payload = new string('x', 60000);
+                var build = new string(second && variant == "other-build" ? 'c' : 'b', 64);
+                var capture = "\n" + side + (variant == "prose" ? payload :
+                    JsonSerializer.Serialize(new { contract = 1, build, observations = payload })) + "\n";
+                var start = patch.IndexOf("diff --git a/" + file, StringComparison.Ordinal);
+                var end = patch.IndexOf("\ndiff --git ", start, StringComparison.Ordinal);
+                patch = patch.Insert(end < 0 ? patch.Length : end, capture);
+            }
+            Source = Hash(patch)[..40];
+        }
+
         private GitMergeReview Read(ReviewGitMergeRequest r)
         {
             Assert.False(r.IncludePatch);
             if (r.DiffRead is null) referenceReads++;
             var targetMoved = Change == "target" || Change == "moved-during-review" && referenceReads == 2;
-            var reference = new GitMergeReview(publication, repository, item.Id, "Review fixture", Source, null, "", [], [], "AwaitingValidation")
+            var reference = new GitMergeReview(publication, repository, item.Id, _candidate?.GetProperty("title").GetString() ?? "Review fixture", Source, null, "", [], [], "AwaitingValidation")
             {
-                ChangedFiles = files, SourceBranch = $"task/{item.Id:N}/{publication:N}", TargetBranch = "story", TargetCommitSha = new string(targetMoved ? 'd' : 'b', 40),
-                PatchDigest = Hash(patch), ImplementationEvidence = Change == "validation" ? [] :
+                ChangedFiles = files, SourceBranch = $"task/{item.Id:N}/{publication:N}", TargetBranch = "story", TargetCommitSha = _candidate?.GetProperty("target").GetString() ?? new string(targetMoved ? 'd' : 'b', 40),
+                PatchDigest = Hash(patch), ImplementationEvidence = _candidate is { } supplied ? supplied.GetProperty("validations").Deserialize<GitValidationResult[]>(Json)! : Change == "validation" ? [] :
                     [new("node --test audio.test.js", true, 0, targetSize == 0 ? "1 passed: ready-event contract" : new string('v', 4000))]
             };
             if (r.DiffRead is not { } read) return reference;
