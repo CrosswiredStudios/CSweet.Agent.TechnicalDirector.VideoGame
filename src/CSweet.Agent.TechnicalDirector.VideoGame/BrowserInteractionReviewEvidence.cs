@@ -17,18 +17,23 @@ internal sealed class BrowserInteractionReviewEvidence
             !request.TryGetProperty("scope", out var scope) || !scope.TryGetProperty("verifications", out var checks) ||
             checks.ValueKind != JsonValueKind.Array || !checks.EnumerateArray().Any(c =>
                 c.TryGetProperty("kind", out var kind) && kind.GetString() == "browser-interaction")) return;
-        var file = page.GetProperty("file").GetString() ?? "";
+        ObserveSource(page.GetProperty("file").GetString() ?? "", page.GetProperty("text").GetString()!, page.GetProperty("offset").GetInt32());
+    }
+
+    internal void ObserveSource(string file, string text, int offset)
+    {
         if (!Regex.IsMatch(file, @"\.(?:[cm]?[jt]sx?)$")) return;
-        var lines = page.GetProperty("text").GetString()!.Split('\n');
-        var offset = page.GetProperty("offset").GetInt32();
+        var lines = text.Split('\n');
         for (int i = 0; i < lines.Length && characters < 14_000; i++)
         {
             var line = lines[i];
             if (!line.StartsWith('+') || line.StartsWith("+++", StringComparison.Ordinal)) continue;
             bool listener = Regex.IsMatch(line, @"addEventListener\s*\(\s*['""](key|pointer|mouse|click)|\b(?:handle|on)(?:Key|Pointer|Mouse)\w*\s*=");
             bool assertion = Regex.IsMatch(line, @"\bif\s*\([^\n]{0,240}(?:AtEntry|[Cc]aptures?\.length|[Cc]ount|[Vv]elocity|[Ss]peed)\b");
-            if (!listener && !assertion) continue;
-            int start = Math.Max(0, i - 2), end = Math.Min(lines.Length, i + (listener ? 12 : 5));
+            // The listener may delegate acceptance to a separate function. Include the gate and its inputs.
+            bool gate = Regex.IsMatch(line, @"\b(?:const|let|var)\s+(?:accepted|allowed|shouldHandle|shouldDispatch|canLaunch)\b");
+            if (!listener && !assertion && !gate) continue;
+            int start = Math.Max(0, i - (gate ? 14 : 2)), end = Math.Min(lines.Length, i + (listener ? 12 : 5));
             var sample = string.Join("\n", lines[start..end].Select(s => s[..Math.Min(s.Length, 200)]));
             if (!seen.Add(file + "\n" + line.Trim()) || characters + sample.Length > 14_000) continue;
             excerpts.Add(new { file, sectionOffset = offset, text = sample });
