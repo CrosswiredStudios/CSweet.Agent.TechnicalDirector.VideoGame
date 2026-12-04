@@ -7,6 +7,7 @@ public sealed partial class SpecialistAgent
 {
     internal sealed record OutcomePart(string Title, string Test, string BrowserVerification, bool ObserveInteraction)
     {
+        public int? OverlappingSourceIndex { get; init; }
         public string? AccountableRoleKey { get; init; }
         public IReadOnlyList<int>? ReplacedAdditionalCriterionIndexes { get; init; }
     }
@@ -34,28 +35,44 @@ public sealed partial class SpecialistAgent
             Review the provisional task graph before writing briefs. Inventory every independently testable change inside each source.
             Mentally remove a behavior. If its sibling could still pass its own focused test, they are different tickets, even in one file,
             on a sequential path, or under one compound Story criterion. Apply the same removal test recursively to each proposed part.
+            When both are new, inventory a default visual effect and an accessibility override as separate changes if the default can ship on its own.
+            A ticket delivering a record must author the record from available inputs. A check against a nonexistent record cannot create it.
             For example, an audio cue can be muted while a visual flash still passes; displaying a final score can pass before restart works.
             Multiple fixtures for one rule, directions of one reflection algorithm, and sections establishing one research conclusion stay together.
             Split a separately useful behavior or deliverable, not each example, parameter or measurement. Read descriptions for hidden changes. Separate runnable boot,
             recurring frame updates, screen drawing, audio activation, input handling, simulation rules, visual feedback and distinct
             state transitions whenever each can be tested with a fixture or controlled input. A human should be able to mark a ticket
             complete even with unrelated behavior absent. Do not add speculative behavior, temporary versions of later work or a second
-            implementation of the same feature. Keep routine proof with its implementation. One research conclusion can have several supporting measurements.
+            implementation of the same feature. Compare each outcome with the other tickets before splitting. If a setup or
+            verification ticket repeats work a sibling already owns, narrow the former to its own deliverable with one
+            replacement. In a first draft set overlappingSourceIndex to the other ticket's zero-based index when narrowing.
+            Keep an already focused ticket unchanged even if its test could be reworded. Leave the implementation with its existing owner. Keep routine proof with its implementation. One research conclusion can have several supporting measurements.
             Treat already-implemented inputs and integration checks as verification. Split independently owned implementation work.
             For a bundle give every replacement part in dependency order, each with one short action title and one concrete pass/fail test.
             browserVerification is canvas, page or none. observeInteraction means this test requires observing behavior in the running build.
             If dividing the initial project setup, place the clean runnable proof first. Consider the earliest output a consumer actually needs.
             """;
+        bool Unchanged(IReadOnlyList<OutcomePart> group) => group.Count == 0 ||
+            corrections == null && group is [{ OverlappingSourceIndex: null }];
         void ValidateInventory(OutcomeInventory value)
         {
-            if (value.Groups.Count != sources.Length || value.Groups.Any(g => g is null || corrections is null && g.Count == 1) ||
+            if (value.Groups.Count != sources.Length || value.Groups.Any(g => g is null) ||
                 value.Groups.Sum(g => Math.Max(1, g.Count)) > 200)
-                throw new InvalidOperationException("Return one group per input task, empty for unchanged or at least two parts for a split, up to 200 tickets total.");
+                throw new InvalidOperationException("Return one group per input task, empty for unchanged, one part for a narrowed ticket, or several for a split, up to 200 tickets total.");
             var parts = value.Groups.SelectMany(g => g).ToList();
             if (parts.Any(p => p is null || string.IsNullOrWhiteSpace(p.Title) || string.IsNullOrWhiteSpace(p.Test) ||
-                p.BrowserVerification is not ("canvas" or "page" or "none") || p.ObserveInteraction && p.BrowserVerification == "none") ||
-                parts.Select(p => p.Title.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != parts.Count)
+                p.BrowserVerification is not ("canvas" or "page" or "none") || p.ObserveInteraction && p.BrowserVerification == "none"))
                 throw new InvalidOperationException("Each new outcome needs a distinct title, concrete test, and applicable browser verification.");
+            if (corrections == null && value.Groups.Where((g, i) => g is [{ OverlappingSourceIndex: int other }] &&
+                (other < 0 || other >= sources.Length || other == i)).Any())
+                throw new InvalidOperationException("A narrowed ticket must identify a different existing ticket that owns the removed outcome.");
+            var titles = value.Groups.SelectMany((group, i) => Unchanged(group)
+                ? new[] { (Title: sources[i].Title, Changed: false) } : group.Select(part => (Title: part.Title, Changed: true)));
+            // A focused revision cannot edit a collision between two untouched historical tickets.
+            var duplicate = titles.GroupBy(t => t.Title.Trim(), StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(g => g.Count() > 1 && (corrections == null || g.Any(t => t.Changed)));
+            if (duplicate != null)
+                throw new InvalidOperationException($"The resulting Story contains two tickets titled '{duplicate.Key}'. Keep one owner for that outcome; give genuinely distinct outputs distinct titles.");
         }
 
         OutcomeInventory inventory;
@@ -88,7 +105,7 @@ public sealed partial class SpecialistAgent
         {
             inventory = await ReadPlanningPageAsync<OutcomeInventory>(generate, [.. taskMessages,
                 new(ChatRole.User, "Provisional task graph (project data): " + JsonSerializer.Serialize(sources, PlanningJson))],
-                "task outcome inventory", reviewPolicy + "\nReturn groups, one array per original task in its original order. Use [] for an already single-outcome ticket.",
+                "task outcome inventory", reviewPolicy + "\nReturn groups, one array per original task in its original order. Use [] for an unchanged ticket. To narrow a ticket that repeats a sibling, return just its own outcome.",
                 ValidateInventory, MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
         }
         else
@@ -102,18 +119,22 @@ public sealed partial class SpecialistAgent
                 foreach (var split in edits.Splits)
                 {
                     if (split is null || split.SourceIndex < 0 || split.SourceIndex >= groups.Length ||
-                        groups[split.SourceIndex].Count != 0 || split.Parts is not { Count: >= 2 })
-                        throw new InvalidOperationException("Each split needs a distinct supplied sourceIndex and at least two outcome parts.");
+                        groups[split.SourceIndex].Count != 0 || split.Parts is not { Count: > 0 })
+                        throw new InvalidOperationException("Each split needs a distinct supplied sourceIndex and one narrowed outcome or multiple split parts.");
                     groups[split.SourceIndex] = split.Parts;
                 }
                 return new(groups);
             }
             var edits = await ReadPlanningPageAsync<OutcomeEdits>(generate, messages, "task outcome edits",
-                reviewPolicy + "\nReturn only splits [{sourceIndex,parts}]. Omit cohesive tasks. Use splits:[] when the reviewed tickets each have one outcome. " +
+                reviewPolicy + "\nReturn only splits [{sourceIndex,parts}]. A single part narrows a ticket that repeats a sibling. Omit unchanged tasks. Use splits:[] when the reviewed tickets each have one outcome. " +
                 "Preserve sound boundaries from the previous review. Most tickets in an already revised plan may need no edit.",
                 value => ValidateInventory(Expand(value)), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
             inventory = Expand(edits);
         }
+        // Some models restate every focused ticket as a one-part group. Only a named overlap
+        // warrants rewriting its brief and routing its dependencies again on the initial review.
+        if (corrections == null)
+            inventory = new(inventory.Groups.Select(g => Unchanged(g) ? Array.Empty<OutcomePart>() : g).ToArray());
         if (inventory.Groups.All(g => g.Count == 0)) return original;
 
         var leaves = new List<(int Source, OutcomePart? Part)>();
@@ -165,7 +186,8 @@ public sealed partial class SpecialistAgent
             return capable.Length == 0 ? siblings : capable;
         }
         var ledger = new { leaves = leaves.Select((l, index) => new { index, source = l.Source, reviewedKey = reviewedKeys?[l.Source], title = l.Part?.Title ?? sources[l.Source].Title,
-            test = l.Part?.Test, browserVerification = l.Part?.BrowserVerification ?? draft.Tasks[l.Source].BrowserVerification }),
+            test = l.Part?.Test, consumerScope = l.Part == null ? draft.Tasks[l.Source].Description : null,
+            needsBrowserScenario = l.Part?.ObserveInteraction ?? (draft.Tasks[l.Source].InteractionCriteria.Count > 0), browserVerification = l.Part?.BrowserVerification ?? draft.Tasks[l.Source].BrowserVerification }),
             checks = movableChecks.Select((c, index) => new { index, c.Source, c.Text, c.Interactive,
                 sourceEvidenceOwners = c.Interactive ? EvidenceOwners(c) : null }),
             corrections, affectedDependencies = affected.Select(edge => new { consumerSource = edge.Consumer, inputSource = edge.Input,
@@ -176,6 +198,8 @@ public sealed partial class SpecialistAgent
             Wire the reviewed outcomes. Code carries forward all dependencies between untouched tickets. For each affectedDependencies row,
             select which listed consumer needs which listed input. Group these decisions in routes [{consumer, inputs}] using zero-based leaf indexes.
             Include direct dependencies among split parts or on earlier outputs when required. Each returned edge must touch a split part (a leaf with a test).
+            Read the consumer's scope and its verification needs. When one split part supplies the shared scenario runner,
+            consumers that must run scenarios need a path to that part as well as the runnable shell.
             Omit empty rows and untouched edges. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.
             Return checkOwners: one leaf index per supplied check, in check order.
             Put each compound check on the downstream result that can verify the integrated prior work. Verification does not reassign

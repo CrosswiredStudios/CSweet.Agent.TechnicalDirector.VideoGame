@@ -1,6 +1,6 @@
-# Technical Director 6.15.29
+# Technical Director 6.15.30
 
-Victor preserves shared acceptance criteria when the Producer revises Story tasks. [Release notes](releases/6.15.29.md)
+Victor checks for duplicate outcomes across the Story before sending the first set of briefs to the Producer. [Release notes](releases/6.15.30.md)
 
 Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 

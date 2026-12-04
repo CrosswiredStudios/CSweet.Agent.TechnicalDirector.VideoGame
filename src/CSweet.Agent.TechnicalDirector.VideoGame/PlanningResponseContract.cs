@@ -37,7 +37,10 @@ public sealed partial class SpecialistAgent
         that a record of a run must report (what was observed, measured or heard while the build ran). A recorded
         observation is only as good as the run behind it: never leave such a criterion out because the deliverable is
         a document. For those criteria the engineer builds the shared browser scenario harness, its runner judges each
-        check from emitted events and generates the record's measured section, and QA repeats the same run. Leave the
+        check from emitted events and generates the record's measured section, and QA repeats the same run.
+        Identify where the shared runner comes from. Reuse an existing runner when one is evidenced. On a fresh project,
+        assign its minimum common entry point to one engineer ticket upstream of every scenario that invokes it, and
+        include that dependency in the graph. Keep each feature's events and scenario assertions on the feature ticket. Leave the
         list empty only when no criterion depends on observed behavior; QA then judges from the build, tests, source and
         browser startup. Interaction criteria need browserVerification canvas or page. A pure research note that
         observes no build of this project remains video-game.research-spike.v1 without interaction criteria.

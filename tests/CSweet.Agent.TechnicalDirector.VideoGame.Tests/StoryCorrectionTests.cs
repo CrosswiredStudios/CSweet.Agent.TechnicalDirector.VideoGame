@@ -7,6 +7,26 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 public sealed partial class ProgressivePlanningTests
 {
     [Fact]
+    public async Task First_review_that_restates_four_focused_tickets_keeps_their_dependencies_without_rerouting()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "Fixtures", "first-submission-restated-tickets.json")));
+        var draft = fixture.RootElement.GetProperty("draft").Deserialize<SpecialistAgent.StoryTaskDrafts>(Web)!;
+        var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["Shell opens", "One tone plays",
+            "Default and reduced flash are observable", "Note records all observations"] };
+        var original = SpecialistAgent.BindStoryTasks(draft, story, [], technicalConstraints: ["Use framework-free Canvas 2D and Web Audio."]);
+        int reviews = 0;
+        var result = await SpecialistAgent.ReviewSegmentationAsync((_, type, _) => {
+            Assert.Equal(typeof(SpecialistAgent.OutcomeInventory), type);
+            reviews++;
+            var review = fixture.RootElement.GetProperty("review").GetRawText();
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, review)) { FinishReason = ChatFinishReason.Stop });
+        }, [], draft, _ => original, default);
+        Assert.Equal(1, reviews);
+        Assert.Same(original, result);
+    }
+
+    [Fact]
     public async Task Prism_Breaker_recorded_routing_merges_existing_and_moved_checks_on_each_final_owner()
     {
         string[] criteria = ["Shell builds", "Lockfile committed", "Verify dependencies", "Check media",

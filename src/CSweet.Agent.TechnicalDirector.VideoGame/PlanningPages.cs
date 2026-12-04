@@ -141,6 +141,9 @@ public sealed partial class SpecialistAgent
             {
                 token.ThrowIfCancellationRequested();
                 var keys = page.Select(x => x.ProposalKey).ToHashSet(StringComparer.Ordinal);
+                var storyKeys = page.Select(item => item.ParentProposalKey).OfType<string>().ToHashSet();
+                var siblings = leaves.Where(item => !keys.Contains(item.ProposalKey) && item.ParentProposalKey is { } parent && storyKeys.Contains(parent))
+                    .Select(item => new { item.ProposalKey, item.Title });
                 var response = await ReadPlanningPageAsync<PlanningDescriptionPage>(generate, briefMessages,
                     "implementation briefs " + string.Join(", ", keys),
                     "Return ONLY {\"items\":[{\"proposalKey\":\"...\",\"description\":\"...\"}]} for exactly these tasks. " +
@@ -148,6 +151,8 @@ public sealed partial class SpecialistAgent
                     "Engineering descriptions must include Outcome, Context, Pseudocode, Assumptions, Verification. " +
                     "Use one or two concise sentences per section. Implement only the named outcome. Exercise other tickets’ existing outputs as inputs for compound acceptance checks. Do not implement siblings, placeholder versions of siblings, or future features. " +
                     "Other roles need actionable role-appropriate instructions. Preserve all criteria and role boundaries. " +
+                    "Scope the verification to this ticket's observable output. When the deliverable is a note or decision, its owner creates and records it using the evidence supplied by its dependencies. A verification step can then read that record. " +
+                    "Other tickets in these Stories (ownership boundaries, not additional requirements): " + JsonSerializer.Serialize(siblings, PlanningJson) + "\n" +
                     "Direct prerequisite and parent ledger: " + JsonSerializer.Serialize(outline.DeliveryItems.Where(x => page.Any(t => t.DependencyProposalKeys.Contains(x.ProposalKey) || t.ParentProposalKey == x.ProposalKey)).Select(x =>
                         new { x.ProposalKey, x.Title, x.WorkItemTypeKey, x.ParentProposalKey, x.DependencyProposalKeys, x.AccountableRoleKey }), PlanningJson) +
                     "\nTasks on this page: " + JsonSerializer.Serialize(page, PlanningJson),

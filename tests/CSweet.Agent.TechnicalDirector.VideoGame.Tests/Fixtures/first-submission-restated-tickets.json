@@ -1,0 +1,171 @@
+{
+  "draft": {
+    "tasks": [
+      {
+        "title": "Clean Canvas 2D shell entry",
+        "description": "Create the minimum clean-checkout entry point for the framework-free Canvas 2D spike: static index.html with a visible canvas, an inline ES2022 module bootstrap, scripts/verify-setup.mjs, and README.md startup instructions for desktop Chromium. Keep this task limited to static shell, file layout, and smoke validation; do not add tone, hit-flash, reduced-flash, external libraries, or lockfile generation.",
+        "workItemTypeKey": "video-game.research-spike.v1",
+        "accountableRoleKey": "game-engineer",
+        "requiredSpecializationKeys": [],
+        "preferredSpecializationKeys": [
+          "runtime-architecture",
+          "engine-integration",
+          "build-validation",
+          "automated-testing"
+        ],
+        "storyCriterionIndexes": [
+          0
+        ],
+        "additionalCriteria": [
+          "node scripts/verify-setup.mjs checks that index.html contains a visible canvas entry, the bootstrap uses ES2022 module syntax, README.md records the clean-checkout Chromium startup command, and no dependency installation or lockfile is required; it exits nonzero when any check fails.",
+          "README.md states that a clean checkout restores without dependency installation because the spike uses no external libraries.",
+          "The delivered shell renders only a placeholder canvas frame sufficient to prove static startup; it contains no Web Audio, controlled-hit, or reduced-flash behavior."
+        ],
+        "browserVerification": "page",
+        "interactionCriteria": [],
+        "earlierTaskIndexes": [],
+        "priorTaskIndexes": [],
+        "technicalConstraintIndexes": [
+          0
+        ],
+        "planningCheckIndexes": []
+      },
+      {
+        "title": "Press-triggered Web Audio tone",
+        "description": "Extend the shell with a separate discrete user-press control that uses Web Audio to create or resume an AudioContext and play exactly one generated oscillator tone per press. Add scripts/verify-tone.mjs and browser-scenario expectations for one tone-start event; use no audio assets, libraries, or lockfile. Do not add flash behavior.",
+        "workItemTypeKey": "video-game.research-spike.v1",
+        "accountableRoleKey": "game-engineer",
+        "requiredSpecializationKeys": [],
+        "preferredSpecializationKeys": [
+          "gameplay-programming",
+          "runtime-architecture",
+          "automated-testing"
+        ],
+        "storyCriterionIndexes": [
+          1
+        ],
+        "additionalCriteria": [
+          "node scripts/verify-tone.mjs fails if the candidate has no one-shot Web Audio oscillator path, references external audio assets, or permits multiple tone starts from one discrete press.",
+          "The task introduces no reduced-flash setting, controlled-hit flash, or game state."
+        ],
+        "browserVerification": "canvas",
+        "interactionCriteria": [
+          0
+        ],
+        "earlierTaskIndexes": [
+          0
+        ],
+        "priorTaskIndexes": [],
+        "technicalConstraintIndexes": [
+          0
+        ],
+        "planningCheckIndexes": []
+      },
+      {
+        "title": "Hit flash with reduced-flash setting",
+        "description": "Add a separate controlled hit control to the shell. Its default reduced-flash state is disabled and the hit produces a visible canvas flash. When reduced flash is enabled, the same controlled hit is still accepted but suppresses the canvas flash. Include scripts/verify-reduced-flash.mjs and browser scenarios for both states; use no external libraries. This ticket supplies the default reduced-flash state.",
+        "workItemTypeKey": "video-game.research-spike.v1",
+        "accountableRoleKey": "game-engineer",
+        "requiredSpecializationKeys": [],
+        "preferredSpecializationKeys": [
+          "gameplay-programming",
+          "runtime-architecture",
+          "ui-ux-accessibility-design"
+        ],
+        "storyCriterionIndexes": [
+          2
+        ],
+        "additionalCriteria": [
+          "The delivered setting is named reduced flash, defaults to disabled, and its enabled state is the only behavior that removes the visual flash while the controlled hit still registers.",
+          "node scripts/verify-reduced-flash.mjs fails if the candidate lacks the setting, a controlled-hit trigger, a visible default flash path, or a conditional path that suppresses flash when reduced flash is enabled."
+        ],
+        "browserVerification": "canvas",
+        "interactionCriteria": [
+          0,
+          1
+        ],
+        "earlierTaskIndexes": [
+          0
+        ],
+        "priorTaskIndexes": [],
+        "technicalConstraintIndexes": [
+          0
+        ],
+        "planningCheckIndexes": []
+      },
+      {
+        "title": "Combined feasibility note artifact",
+        "description": "Publish a versioned platform artifact that records the spike observations together: clean-checkout Canvas shell startup, one press-triggered Web Audio tone, and default plus reduced-flash behavior for the controlled hit. Base it on the accepted evidence from the shell, tone, and reduced-flash tasks, not on new implementation. Include supporting evidence references and state no external libraries or lockfile dependency were required.",
+        "workItemTypeKey": "video-game.research-spike.v1",
+        "accountableRoleKey": "game-technical-director",
+        "requiredSpecializationKeys": [],
+        "preferredSpecializationKeys": [
+          "technical-feasibility",
+          "runtime-architecture",
+          "research-analysis",
+          "management-reporting"
+        ],
+        "storyCriterionIndexes": [
+          3
+        ],
+        "additionalCriteria": [
+          "The note artifact contains a concise table mapping story criteria 0-3 to the delivered evidence source, observed result, and any limitation, and it is reviewed at the published revision.",
+          "The note lists that the spike used Canvas 2D framework-free JavaScript with no external libraries or package-lock dependency."
+        ],
+        "browserVerification": "none",
+        "interactionCriteria": [],
+        "earlierTaskIndexes": [
+          0,
+          1,
+          2
+        ],
+        "priorTaskIndexes": [],
+        "technicalConstraintIndexes": [
+          0
+        ],
+        "planningCheckIndexes": []
+      }
+    ],
+    "setupTaskIndex": 0
+  },
+  "review": {
+    "groups": [
+      [
+        {
+          "title": "Clean Canvas 2D shell entry",
+          "test": "From a clean checkout, run node scripts/verify-setup.mjs and the shared Chromium scenario; pass only when the scenario records a visible canvas shell, the script exits 0, and no dependency installation or lockfile is reported.",
+          "browserVerification": "canvas",
+          "observeInteraction": true,
+          "accountableRoleKey": "game-engineer"
+        }
+      ],
+      [
+        {
+          "title": "Press-triggered Web Audio tone",
+          "test": "Run node scripts/verify-tone.mjs and the shared Chromium scenario; pass only when one discrete user press records exactly one code-generated Web Audio oscillator tone, and zero, multiple, or external-audio paths fail.",
+          "browserVerification": "canvas",
+          "observeInteraction": true,
+          "accountableRoleKey": "game-engineer"
+        }
+      ],
+      [
+        {
+          "title": "Hit flash with reduced-flash setting",
+          "test": "Run node scripts/verify-reduced-flash.mjs and the shared Chromium scenarios for default and reduced-flash-enabled states; pass only when the default controlled hit records a visible canvas flash, reduced-flash-enabled suppresses flash while still recording the hit, and missing setting or trigger paths fail.",
+          "browserVerification": "canvas",
+          "observeInteraction": true,
+          "accountableRoleKey": "game-engineer"
+        }
+      ],
+      [
+        {
+          "title": "Combined feasibility note artifact",
+          "test": "Review the published versioned feasibility note artifact at its revision; pass only when it records the shell, tone, and reduced-flash observations together with supporting evidence references and the no-external-library/no-lockfile result, and fail if any required observation is absent or unsupported.",
+          "browserVerification": "none",
+          "observeInteraction": false,
+          "accountableRoleKey": "game-technical-director"
+        }
+      ]
+    ]
+  }
+}
