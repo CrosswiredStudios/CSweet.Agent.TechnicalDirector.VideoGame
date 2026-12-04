@@ -1,0 +1,41 @@
+using System.Text.Json;
+using CSweet.Agent.SDK.VideoGame.Contracts;
+using Microsoft.Extensions.AI;
+
+namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
+
+public sealed partial class ProgressivePlanningTests
+{
+    [Fact]
+    public async Task Prism_Breaker_recorded_routing_merges_existing_and_moved_checks_on_each_final_owner()
+    {
+        string[] criteria = ["Shell builds", "Lockfile committed", "Verify dependencies", "Check media",
+            "Record browser floor", "Clean restore and version verification", "Check media and record browser floor"];
+        var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = criteria };
+        var shell = new SpecialistAgent.StoryTaskDraft("Bootstrap", "Build the shell", VideoGameWorkItemTypeKeys.Task,
+            VideoGameRoleKeys.Engineer, [], [], [0, 1, 5], [], "none", [], [], []);
+        var verify = shell with { Title = "Dependencies", StoryCriterionIndexes = [2, 5], EarlierTaskIndexes = [0] };
+        var media = verify with { Title = "Media", StoryCriterionIndexes = [3, 6], AdditionalCriteria = ["Record exit status"] };
+        var browser = verify with { Title = "Browser", StoryCriterionIndexes = [4, 6], BrowserVerification = "page", InteractionCriteria = [1] };
+        var draft = new SpecialistAgent.StoryTaskDrafts([shell, verify, media, browser]);
+        var fixes = new Dictionary<int, string> { [0] = "Leave dependency verification to its owner.",
+            [2] = "Only check media.", [3] = "Only record the browser floor." };
+        var edits = new SpecialistAgent.OutcomeInventory([.. new[] { shell, media, browser }.Select(t =>
+            new[] { new SpecialistAgent.OutcomePart(t.Title, t.Title + " passes", t.BrowserVerification, false) })]);
+        var routing = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "prism-breaker-story-1-routing.json"));
+        int routingCalls = 0;
+        var result = await SpecialistAgent.ReviewSegmentationAsync((_, type, _) => {
+            if (type == typeof(SpecialistAgent.OutcomeRouting)) routingCalls++;
+            var json = type == typeof(SpecialistAgent.OutcomeInventory) ? JsonSerializer.Serialize(edits, Web) : routing;
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, json)) { FinishReason = ChatFinishReason.Stop });
+        }, [], draft, value => SpecialistAgent.BindStoryTasks(value, story, []), default, fixes);
+
+        Assert.Equal(1, routingCalls);
+        Assert.Equal(verify.StoryCriterionIndexes.Select(i => criteria[i]), result.Items[1].AcceptanceCriteria);
+        var target = result.Items[3];
+        Assert.Single(target.AcceptanceCriteria, c => c == criteria[6]);
+        Assert.Equal(criteria[6], target.AcceptanceCriteria[Assert.Single(target.InteractionCriteria!)]);
+        Assert.Equal(new[] { result.Items[0].ProposalKey }, target.DependencyProposalKeys);
+        Assert.All(criteria, criterion => Assert.Contains(result.Items, t => t.AcceptanceCriteria.Contains(criterion)));
+    }
+}

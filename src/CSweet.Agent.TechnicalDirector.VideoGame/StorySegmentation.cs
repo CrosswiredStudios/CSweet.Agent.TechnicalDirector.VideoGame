@@ -21,7 +21,7 @@ public sealed partial class SpecialistAgent
     }
     private sealed record SourceCheck(string Kind, int Source, int Index, string Text, bool Interactive);
 
-    private static async Task<ProgressiveStoryIndex> ReviewSegmentationAsync(
+    internal static async Task<ProgressiveStoryIndex> ReviewSegmentationAsync(
         Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
         IReadOnlyList<ChatMessage> taskMessages, StoryTaskDrafts draft, Func<StoryTaskDrafts, ProgressiveStoryIndex> validate,
         CancellationToken token, IReadOnlyDictionary<int,string>? corrections = null, Action<IReadOnlyList<int>>? mapSources = null,
@@ -217,7 +217,13 @@ public sealed partial class SpecialistAgent
                     var (source, part) = leaves[i];
                     var parent = draft.Tasks[source];
                     var owned = checks.Where(c => owners.TryGetValue(c, out var owner) ? owner == i : c.Source == source).ToArray();
-                    var story = owned.Where(c => c.Kind == "story").ToArray();
+                    // A moved check can land on a verifier that already owns the same Story criterion.
+                    // Keep the verifier's existing order and the strongest observation requirement.
+                    var story = owned.Where(c => c.Kind == "story")
+                        .OrderBy(c => part is null && c.Source != source)
+                        .GroupBy(c => c.Index)
+                        .Select(group => group.First() with { Interactive = group.Any(c => c.Interactive) })
+                        .ToArray();
                     var extra = owned.Where(c => c.Kind == "additional").ToArray();
                     var planning = owned.Where(c => c.Kind == "planning").ToArray();
                     string[] test = part == null || owned.Any(c => c.Text == part.Test) ? [] : [part.Test];

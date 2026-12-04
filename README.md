@@ -1,6 +1,6 @@
-# Technical Director 6.15.28
+# Technical Director 6.15.29
 
-Victor preserves his original planning advice and delivers evidence lists to the requester. [Release notes](releases/6.15.28.md)
+Victor preserves shared acceptance criteria when the Producer revises Story tasks. [Release notes](releases/6.15.29.md)
 
 Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 
