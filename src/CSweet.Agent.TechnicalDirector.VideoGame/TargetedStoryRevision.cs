@@ -7,6 +7,55 @@ public sealed partial class SpecialistAgent
     private sealed record ReviewedStory(ProgressiveStoryIndex Index, GameProposedWorkItemV1[] Briefs,
         IReadOnlyDictionary<string,string> Corrections);
 
+    private static ReviewedStory RetireDuplicates(ReviewedStory prior, IReadOnlyDictionary<string,string> retired)
+    {
+        var byKey = prior.Index.Items.ToDictionary(t => t.ProposalKey);
+        foreach (var (duplicate, survivor) in retired)
+            if (!byKey.TryGetValue(duplicate, out var from) || !byKey.TryGetValue(survivor, out var to) ||
+                retired.ContainsKey(survivor) || prior.Corrections.ContainsKey(duplicate) || from.WorkItemTypeKey != to.WorkItemTypeKey)
+                throw new InvalidOperationException("Retire each duplicate into a surviving ticket of the same work type on the exact reviewed Story.");
+
+        string Owner(string key) => retired.GetValueOrDefault(key, key);
+        var items = new List<GameProposedWorkItemV1>();
+        var rules = new Dictionary<string,string[]>();
+        var families = prior.Index.Items.ToLookup(t => Owner(t.ProposalKey));
+        foreach (var item in prior.Index.Items.Where(t => !retired.ContainsKey(t.ProposalKey)))
+        {
+            var family = families[item.ProposalKey].OrderByDescending(t => t.ProposalKey == item.ProposalKey).ToArray();
+            var inputs = family.SelectMany(t => t.DependencyProposalKeys).Select(Owner).Where(k => k != item.ProposalKey).Distinct().ToArray();
+            rules[item.ProposalKey] = family.SelectMany(t => prior.Index.TaskConstraints?.GetValueOrDefault(t.ProposalKey) ?? []).Distinct().ToArray();
+            if (family.Length == 1)
+            {
+                items.Add(item with { DependencyProposalKeys = inputs });
+                continue;
+            }
+            var criteria = family.SelectMany(t => t.AcceptanceCriteria).Distinct().ToArray();
+            var observations = family.SelectMany(t => (t.InteractionCriteria ?? []).Select(i => t.AcceptanceCriteria[i])).ToHashSet();
+            var modes = family.Select(t => t.BrowserVerification).ToHashSet();
+            items.Add(item with { DependencyProposalKeys = inputs, AcceptanceCriteria = criteria,
+                InteractionCriteria = Enumerable.Range(0, criteria.Length).Where(i => observations.Contains(criteria[i])).ToArray(),
+                BrowserVerification = modes.Contains("canvas") ? "canvas" : modes.Contains("page") ? "page" : item.BrowserVerification,
+                RequiredSpecializationKeys = family.SelectMany(t => t.RequiredSpecializationKeys).Distinct().ToArray(),
+                PreferredSpecializationKeys = family.SelectMany(t => t.PreferredSpecializationKeys).Distinct().ToArray(),
+                RequiredCapabilityKeys = family.SelectMany(t => t.RequiredCapabilityKeys).Distinct().ToArray() });
+        }
+        // Redirected inputs may now refer to a later survivor. Preserve stable source order among eligible tickets.
+        var ordered = new List<GameProposedWorkItemV1>();
+        var pending = items.Select(t => t.ProposalKey).ToHashSet();
+        while (pending.Count > 0)
+        {
+            var next = items.FirstOrDefault(t => pending.Contains(t.ProposalKey) && !t.DependencyProposalKeys.Any(pending.Contains))
+                ?? throw new InvalidOperationException("Retiring these tickets would introduce a dependency cycle.");
+            ordered.Add(next);
+            pending.Remove(next.ProposalKey);
+        }
+        var index = prior.Index with { Items = ordered, TaskConstraints = rules,
+            RetiredKeys = (prior.Index.RetiredKeys ?? []).Concat(retired.Keys).Distinct().Order().ToArray(),
+            Coverage = prior.Index.Coverage.Select(c => c with { ProposalKeys = c.ProposalKeys.Select(Owner).Distinct().ToArray() }).ToArray() };
+        var briefs = prior.Briefs.ToDictionary(t => t.ProposalKey);
+        return prior with { Index = index, Briefs = ordered.Select(t => briefs[t.ProposalKey]).ToArray() };
+    }
+
     private static StoryTaskDrafts RestoreStoryDraft(ReviewedStory previous, GameProposedWorkItemV1 story,
         IReadOnlyList<GameProposedWorkItemV1> prior, IReadOnlyList<string> catalog, IReadOnlyList<string> planningChecks, ProjectStack? setup)
     {
@@ -45,7 +94,7 @@ public sealed partial class SpecialistAgent
     private static ProgressiveStoryIndex RetainReviewedKeys(ProgressiveStoryIndex revised, ReviewedStory prior,
         IReadOnlyList<int> sources, GameProposedWorkItemV1 story, ProjectStack? setup)
     {
-        var issued = prior.Index.Items.Select(t => t.ProposalKey).ToHashSet();
+        var issued = prior.Index.Items.Select(t => t.ProposalKey).Concat(prior.Index.RetiredKeys ?? []).ToHashSet();
         var names = new Dictionary<string,string>();
         var used = new HashSet<int>();
         int sequence = prior.Index.Items.Count;
@@ -77,7 +126,7 @@ public sealed partial class SpecialistAgent
             return updated.Contains(setup.SetupConstraint) ? original.Append(setup.SetupConstraint).Distinct().ToArray()
                 : original.Where(rule => rule != setup.SetupConstraint).ToArray();
         }
-        return revised with { Items = items,
+        return revised with { Items = items, RetiredKeys = prior.Index.RetiredKeys,
             TaskConstraints = revised.Items.Select((t,i) => (t,i)).ToDictionary(x => items[x.i].ProposalKey,
                 x => ConstraintsFor(x.i)),
             Coverage = revised.Coverage.Select(c => c with { ProposalKeys = c.ProposalKeys.Select(k => names[k]).ToArray() }).ToArray() };

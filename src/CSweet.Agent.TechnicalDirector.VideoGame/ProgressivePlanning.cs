@@ -19,6 +19,8 @@ public sealed partial class SpecialistAgent
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyDictionary<string,string>? TicketCorrections { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyDictionary<string,string>? RetiredTickets { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? PreviousDigest { get; init; }
     }
     internal sealed record ScopeCoverage(string SourceKey, IReadOnlyList<string> ProposalKeys)
@@ -35,6 +37,8 @@ public sealed partial class SpecialistAgent
         // Older saved indexes are hash-bound without this property.
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyDictionary<string, string[]>? TaskConstraints { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<string>? RetiredKeys { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IndexPageReference? Pages { get; init; }
     }
@@ -210,8 +214,9 @@ public sealed partial class SpecialistAgent
                     prior.Cycle.WorkstreamId == cycle.WorkstreamId && prior.Cycle.ApprovedPackageDigest == cycle.ApprovedPackageDigest)
                 {
                     var reusable = prior.DeliveryItems.Where(i => i.ParentProposalKey == request.StoryKey).ToArray();
-                    if (request.TicketCorrections is { Count: > 0 } corrections)
+                    if (request.TicketCorrections is { Count: > 0 } || request.RetiredTickets is { Count: > 0 })
                     {
+                        var corrections = request.TicketCorrections ?? new Dictionary<string,string>();
                         if (retainedArtifact.Digest != request.PreviousDigest || corrections.Keys.Except(reusable.Select(t => t.ProposalKey)).Any() ||
                             previous.Turns.FirstOrDefault(t => t.Ordinal == 0)?.Artifact is not { } input ||
                             !input.Payload.TryGetProperty("progressivePlanning", out var originalRequest) ||
@@ -225,6 +230,8 @@ public sealed partial class SpecialistAgent
                             Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(frozen))) != complete.IndexDigest)
                             throw new InvalidOperationException("The reviewed Story requires its exact completed technical index.");
                         reviewed = new(frozen, reusable, corrections);
+                        if (request.RetiredTickets is { Count: > 0 } retired)
+                            reviewed = RetireDuplicates(reviewed, retired);
                     }
                     else messages = messages.Append(new ChatMessage(ChatRole.User,
                         "Earlier provisional work for the same Story. Apply the Producer's corrections directly to the returned task briefs and criteria. " +
@@ -232,7 +239,7 @@ public sealed partial class SpecialistAgent
                         JsonSerializer.Serialize(reusable, PlanningJson))).ToArray();
                 }
             }
-            if (request.TicketCorrections is { Count: > 0 } && reviewed is null) throw new InvalidOperationException("No matching reviewed draft for the ticket corrections.");
+            if ((request.TicketCorrections is { Count: > 0 } || request.RetiredTickets is { Count: > 0 }) && reviewed is null) throw new InvalidOperationException("No matching reviewed draft for the ticket corrections.");
             var detailed = (request.DetailedStoryKeys ?? []).ToHashSet(StringComparer.Ordinal);
             var stories = scope.Plan.DeliveryItems.Where(x => x.WorkItemTypeKey != VideoGameWorkItemTypeKeys.Milestone).ToDictionary(x => x.ProposalKey);
             if (detailed.Any(key => !stories.ContainsKey(key)) || request.Phase == "Story" && (request.StoryKey is null || !stories.ContainsKey(request.StoryKey)))
@@ -251,6 +258,8 @@ public sealed partial class SpecialistAgent
                 var indexKey = baseIndexKey;
                 var index = await ReadStoryIndexAsync(indexKey, context, token);
                 var fresh = index is null;
+                if (index == null && reviewed is { Corrections.Count: 0 } && request.RetiredTickets is { Count: > 0 })
+                    index = reviewed.Index;
                 if (index is null && request.Adaptive)
                 {
                     var setup = PendingRunnableSetup(stack, deliversRunnableBuild, leaves, taskConstraints);
@@ -336,7 +345,7 @@ public sealed partial class SpecialistAgent
                 {
                     var previousBriefs = reviewed.Briefs.ToDictionary(t => t.ProposalKey);
                     foreach (var item in index.Items)
-                        if (!reviewed.Corrections.ContainsKey(item.ProposalKey) && previousBriefs.TryGetValue(item.ProposalKey, out var priorBrief) &&
+                        if (request.RetiredTickets?.Values.Contains(item.ProposalKey) != true && !reviewed.Corrections.ContainsKey(item.ProposalKey) && previousBriefs.TryGetValue(item.ProposalKey, out var priorBrief) &&
                             CanReuseBrief(item, priorBrief)) descriptions[item.ProposalKey] = priorBrief.Description;
                 }
                 var pages = index.Items.Chunk(PlanningPageSize).ToArray();
