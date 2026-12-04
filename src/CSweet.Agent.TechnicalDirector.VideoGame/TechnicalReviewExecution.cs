@@ -27,9 +27,24 @@ public sealed partial class SpecialistAgent
             _ = SpecialistAssignmentValidator.Validate(assignment, RoleKey);
             // Dispatch carries raw deliverySpecificationJson. The shared reviewer reads the
             // current typed item and checks its independent assignment before reading a candidate.
-            return await DeliveryTaskTechnicalReview.ExecuteAsync(assignment, context,
+            GitMergeReview? source = null;
+            async Task<string> ReadReviewPatch(CancellationToken ct)
+            {
+                source ??= await context.Platform.SourceControl.ReviewMergeAsync(new(assignment.TaskItemId, assignment.AssignmentRevision,
+                    $"task-review:{assignment.StageExecutionId:N}:{assignment.AttemptId:N}") { IncludePatch = true }, ct);
+                var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source.DiffSummary)));
+                if (source.WorkItemId != assignment.TaskItemId || digest != source.PatchDigest)
+                    throw new InvalidOperationException("The full test input does not match the assigned publication.");
+                return source.DiffSummary;
+            }
+            var result = await DeliveryTaskTechnicalReview.ExecuteAsync(assignment, context,
                 new MechanicalReviewChatClient(context.CreateChatClient(new AgentLlmSelection(Settings.GetGuid("llmProviderId") ??
-                    throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel")))), token);
+                    throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel"))), ReadReviewPatch), token);
+            if (source is not null && result.Value?.Deserialize<WorkExecutionOutcomeV1>(JsonSerializerOptions.Web) is { } verdict &&
+                (verdict.Output.GetProperty("sourceCommitSha").GetString() != source.CandidateCommitSha ||
+                 verdict.Output.GetProperty("targetCommitSha").GetString() != source.TargetCommitSha))
+                throw new InvalidOperationException("The reviewed publication changed while reading test source.");
+            return result;
         }
         catch (OperationCanceledException) { throw; }
         catch (PlatformCapabilityException error) when (error.Capability == GitMergeCapabilities.Review &&

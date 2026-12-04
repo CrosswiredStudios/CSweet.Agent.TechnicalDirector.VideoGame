@@ -86,6 +86,58 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
         Assert.Contains("idle check", outcome.Diagnostics.Single());
     }
 
+    [Fact]
+    public async Task Prism_Breaker_full_test_resolves_the_idle_claim_and_returns_both_remaining_blockers()
+    {
+        const string path = "scripts/test-ball-launch.mjs";
+        var source = "function judge(events) { if (!events.length) return; }\n" +
+            string.Concat(Enumerable.Repeat("// earlier setup and other input cases\n", 800)) +
+            "judge(events); assert.equal(readProbe.velocityBeforeX, 0); assert.equal(readProbe.velocityBeforeY, 0);\n" +
+            "window.addEventListener('keydown', launch);\nconst NOT_MEASURED = 'not-measured-in-this-run';\n" +
+            "checks.push({\n name: 'the input is measured on this load',\n expected: NOT_MEASURED,\n observed: NOT_MEASURED,\n comparison: 'equals',\n evidence: [entry],\n criterion: CRITERION\n});\n";
+        var blob = Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes($"blob {Encoding.UTF8.GetByteCount(source)}\0" + source)));
+        var lines = source.TrimEnd('\n').Split('\n');
+        var patch = $"diff --git a/{path} b/{path}\nnew file mode 100644\nindex 0000000..{blob[..8]}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines.Length} @@\n" +
+            string.Concat(lines.Select(l => "+" + l + "\n"));
+        patch += "diff --git a/docs/qa.md b/docs/qa.md\n@@ -0,0 +1 @@\n+| the input is measured on this load | | equals | not-measured-in-this-run | not-measured-in-this-run | 0 | pass |\n";
+        var (_, input) = WorkflowReviewAssignmentTests.Create("technical-review", "game-technical-director");
+        var fixture = new ReviewFixture(2, 0, (request, _) =>
+        {
+            var messages = request.GetProperty("messages");
+            var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
+            object reply;
+            if (prompt.TryGetProperty("page", out var page))
+            {
+                var issues = page.GetProperty("offset").GetInt32() == 0 && page.GetProperty("file").GetString()!.Contains("test-ball") ? new[] { new { path, problem = "Idle velocity is unchecked.",
+                    evidence = "judge returns early.", correction = "Check idle velocity." } } : [];
+                reply = new { summary = "Input test section.", blockingFindings = issues, observations = Array.Empty<string>(), questions = Array.Empty<string>() };
+            }
+            else
+            {
+                var test = Assert.Single(prompt.GetProperty("candidateTests").EnumerateArray());
+                Assert.True(test.GetProperty("complete").GetBoolean());
+                Assert.Equal(source, test.GetProperty("text").GetString());
+                Assert.Contains("every independently supported blocker", messages[0].GetProperty("text").GetString());
+                Assert.Contains("out-of-scope target through its admission guard", messages[0].GetProperty("text").GetString());
+                Assert.Contains("individual assertion results and published criterion records separately", messages[0].GetProperty("text").GetString());
+                var offsets = prompt.GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("offset").GetInt32()).ToArray();
+                reply = new { summary = "Restrict keyboard scope and correct the unmeasured check.",
+                    resolutions = new[] { new { resolved = true, reason = "The caller checks both velocity components.", evidenceOffsets = offsets } },
+                    additionalFindings = new[] {
+                        new { path, problem = "Body Enter launches.", evidence = "Unconditional window listener.", correction = "Check the event target." }},
+                    criteria = new[] { new { satisfied = false, evidence = "Keyboard scope and measurement are incorrect.", evidenceOffsets = offsets } } };
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { role="assistant", text=JsonSerializer.Serialize(reply, Json) }));
+        }, JsonSerializer.SerializeToElement(new { patch, title = "Launch ball", source = new string('a',40), target = new string('b',40),
+            files = new[] { path, "docs/qa.md" }, validations = Array.Empty<GitValidationResult>(), planning = input.Planning }, Json));
+        var outcome = await fixture.RunAsync();
+        Assert.Equal("rejected", outcome.OutcomeCode);
+        Assert.Equal(1, fixture.Decisions);
+        Assert.Contains(outcome.Diagnostics, d => d.Contains("Body Enter launches"));
+        Assert.Contains(outcome.Diagnostics, d => d.Contains("Criterion evidence marks an unmeasured check as passed"));
+        Assert.DoesNotContain(outcome.Diagnostics, d => d.Contains("Idle velocity is unchecked"));
+    }
+
     [Theory]
     [InlineData("changed-task-branch", "rejected")]
     [InlineData("other-conflict", "blocked")]
@@ -364,8 +416,7 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
 
         private GitMergeReview Read(ReviewGitMergeRequest r)
         {
-            Assert.False(r.IncludePatch);
-            if (r.DiffRead is null) referenceReads++;
+            if (r.DiffRead is null && !r.IncludePatch) referenceReads++;
             var targetMoved = Change == "target" || Change == "moved-during-review" && referenceReads == 2;
             var reference = new GitMergeReview(publication, repository, item.Id, _candidate?.GetProperty("title").GetString() ?? "Review fixture", Source, null, "", [], [], "AwaitingValidation")
             {
@@ -373,7 +424,7 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
                 PatchDigest = Hash(patch), ImplementationEvidence = _candidate is { } supplied ? supplied.GetProperty("validations").Deserialize<GitValidationResult[]>(Json)! : Change == "validation" ? [] :
                     [new("node --test audio.test.js", true, 0, targetSize == 0 ? "1 passed: ready-event contract" : new string('v', 4000))]
             };
-            if (r.DiffRead is not { } read) return reference;
+            if (r.DiffRead is not { } read) return r.IncludePatch ? reference with { DiffSummary = patch } : reference;
             Assert.Equal(reference.PatchDigest, read.PatchDigest);
             Assert.Equal(reference.CandidateCommitSha, read.CandidateCommitSha);
             Assert.Equal(reference.TargetCommitSha, read.TargetCommitSha);

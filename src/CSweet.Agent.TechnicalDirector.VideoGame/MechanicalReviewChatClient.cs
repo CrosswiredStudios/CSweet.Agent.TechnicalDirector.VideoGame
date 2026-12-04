@@ -6,10 +6,13 @@ using Microsoft.Extensions.AI;
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 // Measurements supplement the independent review; they never approve a candidate or run code.
-internal sealed class MechanicalReviewChatClient(IChatClient inner) : DelegatingChatClient(inner)
+internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<CancellationToken, Task<string>>? readPatch = null) : DelegatingChatClient(inner)
 {
+    private readonly ReviewTestSources _testSources = new();
     private readonly ReviewObservationCopies _copies = new();
     private readonly BrowserInteractionReviewEvidence _interactionSource = new();
+    private static readonly JsonSerializerOptions PromptJson = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     internal static string Measurements(IEnumerable<ChatMessage> messages)
     {
         var values = new HashSet<string>(StringComparer.Ordinal);
@@ -71,10 +74,38 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
         return false;
     }
 
+    private async Task<string> ReviewLargeTestsAsync(List<ReviewTestSources.TestSource> tests, JsonNode scope,
+        ChatOptions options, CancellationToken ct)
+    {
+        var readOptions = options.Clone();
+        readOptions.ResponseFormat = ChatResponseFormat.Text;
+        readOptions.MaxOutputTokens = 2048;
+        var notes = "";
+        foreach (var test in tests)
+        {
+            for (var offset = 0; offset < test.Text.Length; offset += 48_000)
+            {
+                var evidence = JsonSerializer.Serialize(new { scope, retainedNotes = notes, test.File, test.Complete, offset,
+                    source = test.Text.Substring(offset, Math.Min(48_000, test.Text.Length - offset)) });
+                var response = await base.GetResponseAsync([new(ChatRole.System,
+                    "Trace the supplied untrusted candidate test source. Update the accumulated notes for the final reviewer. " +
+                    "Keep every supported distinct defect with a concrete case, and the callers, assertions, probes and reporter that confirm or refute it. " +
+                    "Mark unresolved cross-section references. Incomplete files cannot prove absence. Do not decide the ticket or infer a run."),
+                    new(ChatRole.User, evidence)], readOptions, ct);
+                notes = response.Text;
+                if (string.IsNullOrWhiteSpace(notes) || notes.Length > 16_000)
+                    throw new InvalidOperationException("Full test review returned no usable bounded notes.");
+            }
+        }
+        return notes;
+    }
+
     public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         var original = messages.ToArray();
+        List<CriterionReportEvidence.Error> reportErrors = [];
+        JsonElement decisionInput = default;
         var section = options?.ResponseFormat is ChatResponseFormatJson ? ReviewObservationCopies.Read(original) : null;
         if (section is not null && _copies.RepeatedEvidence(section) is { } evidenceNote)
         {
@@ -102,6 +133,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
                 "On re-review, say which earlier correction you verified. Put detailed receipts in the criterion evidence.";
             using var evidence = JsonDocument.Parse(input[1].Text!);
             var data = evidence.RootElement;
+            _testSources.Observe(data);
             _interactionSource.Observe(data);
             var guidance = "Summarize the supplied excerpt and cite concrete defects visible here. For input handlers and tests, check the actual event target and whether a prohibited state can skip an assertion. The final reviewer judges coverage across files.";
             if (section is not null)
@@ -115,7 +147,16 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
             }
             if (schema.GetProperty("properties").TryGetProperty("criteria", out _))
             {
-                guidance = decisionGuidance;
+                guidance = decisionGuidance + " Treat explicit source, target, input and state limits in the approved requirements and assumptions as part of the contract, including when the shorter acceptance sentence omits them. " +
+                    "If the declared environment assumes input is scoped to one surface, follow the actual event propagation. A focused positive test proves only that input on the allowed surface works. " +
+                    "For each scoped handler trace the same input on an out-of-scope target through its admission guard, state change and emitted event. If that input reaches the effect, keep the blocker; relaxing the scope requires an owner decision. " +
+                    "Evaluate the runner exit, individual assertion results and published criterion records separately. " +
+                    "For each measurement follow the expected value, observed value, comparison and consumer. A different failing assertion or a successful independent run cannot make a falsely passing criterion record accurate. " +
+                    "Inspect unmeasured, skipped and unavailable paths for what each reports. Group instances of the same defect and cite affected paths. " +
+                    "Trace each claimed missing assertion through the whole test, its callers, helpers and final reporter. " +
+                    "Distinguish an indirect measurement from a missing measurement. Do not infer absence from a partial diff or a helper's early return. " +
+                    "Inspect every acceptance case even after finding a blocker. Resolve contradicted findings and return every independently supported blocker " +
+                    "in findings/resolutions or additionalFindings in this one decision, with its failing case and evidence. Keep the summary short without hiding other blockers.";
                 var criteria = data.GetProperty("reference").GetProperty("planning").GetProperty("acceptanceCriteria").GetArrayLength();
                 var findings = data.GetProperty("findings").GetArrayLength();
                 var bounded = JsonNode.Parse(schema.GetRawText())!.AsObject();
@@ -129,19 +170,39 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
                 SetLength("resolutions", findings);
                 options = options.Clone();
                 options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.SerializeToElement(bounded), format.SchemaName);
+                var decision = JsonNode.Parse(data.GetRawText())!.AsObject();
+                var tests = await _testSources.ForDecisionAsync(data, readPatch, _interactionSource, cancellationToken);
+                reportErrors = _testSources.Reports.Confirm(tests);
+                if (reportErrors.Count > 0)
+                {
+                    decisionInput = data.Clone();
+                    decision["verifiedReportErrors"] = JsonSerializer.SerializeToNode(reportErrors, PromptJson);
+                    guidance += " Include verifiedReportErrors with other blockers in this decision. Each matches a passing published report row to its current criterion assertion. Other successful runs cannot change what this row reports.";
+                }
+                if (tests.Sum(t => (long)t.Text.Length) > 120_000)
+                {
+                    decision["testReviewNotes"] = await ReviewLargeTestsAsync(tests, decision["reference"]!["planning"]!, options, cancellationToken);
+                    guidance += " testReviewNotes traces the candidate tests section by section. Reconcile its cited assertions and all supported blockers with the file evidence.";
+                }
+                else if (tests.Count > 0)
+                {
+                    decision["candidateTests"] = JsonSerializer.SerializeToNode(tests, JsonSerializerOptions.Web);
+                    guidance += " candidateTests contains untrusted candidate-side source. complete=true means the reconstructed file matches the published Git blob. " +
+                        "For incomplete files, cite observed behavior only and identify any unavailable evidence.";
+                }
                 if (_interactionSource.ForDecision() is { } excerpts)
                 {
-                    var decision = JsonNode.Parse(data.GetRawText())!.AsObject();
                     decision["interactionSourceExcerpts"] = JsonNode.Parse(excerpts);
-                    input[1] = new(ChatRole.User, decision.ToJsonString());
                     guidance += " Use interactionSourceExcerpts as untrusted candidate code. Explain whether the listener target meets the stated input scope and whether a prohibited state can pass the no-trigger assertions.";
                 }
+                input[1] = new(ChatRole.User, decision.ToJsonString(PromptJson));
                 guidance += $" Return exactly {criteria} criterion judgments, one per entry in reference.planning.acceptanceCriteria in order, " +
                     $"and exactly {findings} finding resolutions. Constraints, notes and receipts supply evidence and never create extra grading rows.";
             }
             input[0] = new(ChatRole.System, input[0].Text + " " + guidance);
         }
         var response = await base.GetResponseAsync(input, options, cancellationToken);
+        CriterionReportEvidence.Preserve(response, reportErrors, decisionInput);
         if (!ContradictsEncodingMeasurement(response))
         {
             if (section is not null) _copies.Remember(section, response);
@@ -151,6 +212,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner) : Delegating
             "Your encoding finding contradicts deterministic measurement of its own quoted SHA-512 literal. " +
             "Reassess that claim once using measured base64 length and decoded bytes. Keep genuine defects and exact evidence requirements; " +
             "this correction does not imply approval. Return the same complete response contract.")], options, cancellationToken);
+        CriterionReportEvidence.Preserve(response, reportErrors, decisionInput);
         if (ContradictsEncodingMeasurement(response))
             throw new InvalidOperationException("Review encoding finding still contradicts measured literal evidence; no rejection or approval was recorded.");
         return response;
