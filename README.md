@@ -1,4 +1,6 @@
-# Technical Director 6.15.32
+# Technical Director 6.15.33
+
+Victor checks disputed expressions against numbered candidate-side lines in the verified patch. For projects using action verification, he receives the adapter identity and measured effects for each starting state. [Release notes](releases/6.15.33.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 

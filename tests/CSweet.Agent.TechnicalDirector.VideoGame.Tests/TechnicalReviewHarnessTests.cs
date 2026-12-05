@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 [Trait("Category", "AgentHarness")]
-public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
+public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output)
 {
     private const string Criterion = "A ready event must be emitted only when the audio context is running.";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -314,8 +314,18 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
             this.targetSize = targetSize;
             files = ["audio.js", "consumer.js", .. Enumerable.Range(2, fileCount - 2).Select(i => $"module-{i}.js")];
             var (request, input) = WorkflowReviewAssignmentTests.Create("technical-review", "game-technical-director");
+            if (candidate is { } handoff && handoff.TryGetProperty("outcome", out var upstream))
+            {
+                repository = handoff.GetProperty("repositoryId").GetGuid();
+                var publicationOutcome = upstream.Deserialize<WorkExecutionOutcomeV1>(Json)!;
+                Assert.Equal("code-published", publicationOutcome.OutcomeCode);
+                Assert.Contains(publicationOutcome.Evidence, e => e.Kind == "commit" && e.Value == handoff.GetProperty("source").GetString());
+                request = request with { ItemId = handoff.GetProperty("itemId").GetGuid(), PriorOutcomes = [publicationOutcome] };
+            }
             var planning = input.Planning! with { Requirements = ["Signal audio availability."], AcceptanceCriteria = [Criterion] };
             if (candidate is { } original) planning = original.GetProperty("planning").Deserialize<WorkItemPlanningSpecification>(Json)!;
+            if (candidate is { } invoice && invoice.TryGetProperty("outcome", out _))
+                planning = input.Planning! with { Requirements = planning.Requirements, AcceptanceCriteria = planning.AcceptanceCriteria };
             var plan = Guid.NewGuid();
             assignment = request with { PlanningRevision = 1, DeliveryPlanId = plan,
                 Input = JsonSerializer.SerializeToElement(input with { Planning = planning }, Json) };
