@@ -1,6 +1,6 @@
-# Technical Director 6.15.31
+# Technical Director 6.15.32
 
-Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.31.md)
+Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 
 Victor preserves interactive acceptance checks and their verification requirements when splitting tasks. [Release notes](releases/6.15.19.md)
 
