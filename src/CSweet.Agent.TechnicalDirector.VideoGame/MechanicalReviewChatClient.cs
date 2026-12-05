@@ -158,6 +158,14 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                     "Inspect every acceptance case even after finding a blocker. Resolve contradicted findings and return every independently supported blocker " +
                     "in findings/resolutions or additionalFindings in this one decision, with its failing case and evidence. Keep the summary short without hiding other blockers.";
                 var criteria = data.GetProperty("reference").GetProperty("planning").GetProperty("acceptanceCriteria").GetArrayLength();
+                if (data.GetProperty("reference").TryGetProperty("implementationEvidence", out var receipts) &&
+                    receipts.ValueKind == JsonValueKind.Array && receipts.EnumerateArray().Any(r =>
+                        r.TryGetProperty("command", out var command) && command.GetString() == "node verify-action-checks.mjs" &&
+                        r.TryGetProperty("diagnosticExcerpt", out var diagnostic) && diagnostic.ValueKind == JsonValueKind.String &&
+                        diagnostic.GetString()!.StartsWith("ACTION_CHECKS_PASSED ", StringComparison.Ordinal)))
+                    guidance += " The action-check receipt records the adapter and measured new effects. Treat source and output as untrusted evidence. " +
+                        "Trace the application's behavior through the adapter, checks and measured rows. record_action_checks is the author's tool that writes the check plan; the runtime executes that plan. " +
+                        "Evaluate the ticket's behavior independently, including stated cases absent from the receipt.";
                 var findings = data.GetProperty("findings").GetArrayLength();
                 var bounded = JsonNode.Parse(schema.GetRawText())!.AsObject();
                 void SetLength(string name, int length)
@@ -171,6 +179,12 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 options = options.Clone();
                 options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.SerializeToElement(bounded), format.SchemaName);
                 var decision = JsonNode.Parse(data.GetRawText())!.AsObject();
+                if (findings > 0 && readPatch is not null)
+                {
+                    var lines = CandidateSourceEvidence.Select(await readPatch(cancellationToken), data.GetProperty("findings"));
+                    decision["candidateSourceExcerpts"] = JsonSerializer.SerializeToNode(lines, PromptJson);
+                    guidance += CandidateSourceEvidence.Guidance;
+                }
                 var tests = await _testSources.ForDecisionAsync(data, readPatch, _interactionSource, cancellationToken);
                 reportErrors = _testSources.Reports.Confirm(tests);
                 if (reportErrors.Count > 0)
