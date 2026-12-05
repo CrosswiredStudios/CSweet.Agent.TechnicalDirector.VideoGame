@@ -155,13 +155,16 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
+    [Fact, Trait("Category", "AgentHarness")]
     public async Task PrismBreakReworkAndRestartReuseOnlyUnchangedFileEvidence()
     {
         var fixture = new ReviewFixture(12, 226533);
         var broken = await fixture.RunAsync();
         Assert.Equal("rejected", broken.OutcomeCode);
         Assert.Contains("suspended", string.Join(" ", broken.Diagnostics));
+        var findingId = Assert.Single(broken.Output.GetProperty("openFindingIds").EnumerateArray()).GetString();
+        Assert.Contains("Affected acceptance criteria: 1.", Assert.Single(broken.Diagnostics));
+        Assert.Equal(findingId, Assert.Single(broken.Output.GetProperty("criteria")[0].GetProperty("blockingFindingIds").EnumerateArray()).GetString());
         Assert.Equal(19, broken.Output.GetProperty("pageCount").GetInt32());
         Assert.Equal(226533, broken.Output.GetProperty("coveredCharacters").GetInt32());
         Assert.Equal(12, fixture.FileCalls);
@@ -479,6 +482,7 @@ public sealed class TechnicalReviewHarnessTests(ITestOutputHelper output)
                 resolutions = findings.Select(f => new { resolved = !stillFaulty, reason = stillFaulty ? "The cited code emits the event while suspended." : "The current audio.js guard checks running before emitting.",
                     evidenceOffsets = stillFaulty ? f.GetProperty("evidenceOffsets").EnumerateArray().Select(o => o.GetInt32()).ToArray() : [offset] }),
                 criteria = new[] { new { satisfied = receipt && !stillFaulty,
+                    blockingFindingNumbers = stillFaulty && receipt ? new[] { 1 } : Array.Empty<int>(),
                     evidence = !receipt ? "Missing candidate validation" : "Checked the event guard and current validation receipt.",
                     evidenceOffsets = new[] { offset } } } };
         }
