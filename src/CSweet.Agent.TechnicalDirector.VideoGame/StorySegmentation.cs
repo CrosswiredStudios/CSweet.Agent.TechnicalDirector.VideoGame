@@ -161,7 +161,6 @@ public sealed partial class SpecialistAgent
             }
         }
 
-        mapSources?.Invoke(leaves.Select(l => l.Source).ToArray());
         var replacements = leaves.Select((leaf, index) => (leaf.Source, index)).ToLookup(l => l.Source, l => l.index);
         var fixedInputs = leaves.Select(_ => new List<int>()).ToArray();
         var affected = new List<(int Consumer, int Input)>();
@@ -205,7 +204,7 @@ public sealed partial class SpecialistAgent
             Put each compound check on the downstream result that can verify the integrated prior work. Verification does not reassign
             its prerequisites' implementation to that ticket. For interactive checks, choose a sourceEvidenceOwners index
             or a downstream verifier with the required browser mode. A split successor can inherit its source's observation mode.
-            """ + (corrections == null ? "" : " Apply the supplied Producer corrections to these routes. If a correction makes an old input unnecessary for a returned consumer, omit that edge and report it in obsoleteInputs [{consumerSource,inputSource,reason}]. Use the source numbers from affectedDependencies. Keep other required relations. Use reviewedKey to interpret the Producer's ticket references."), routing => {
+            """ + (corrections == null ? "" : " Apply the supplied Producer corrections to these routes. A corrected ticket can require a later-listed output. Use its supplied index and keep dependencies acyclic. The platform orders tickets for execution. If a correction makes an old input unnecessary for a returned consumer, omit that edge and report it in obsoleteInputs [{consumerSource,inputSource,reason}]. Use the source numbers from affectedDependencies. Keep other required relations. Use reviewedKey to interpret the Producer's ticket references."), routing => {
                 if (routing.CheckOwners.Count != movableChecks.Length ||
                     routing.CheckOwners.Any(i => i < 0 || i >= leaves.Count))
                     throw new InvalidOperationException($"Return {movableChecks.Length} valid checkOwners for the supplied checks.");
@@ -215,8 +214,10 @@ public sealed partial class SpecialistAgent
                 {
                     if (route is null || route.Consumer < 0 || route.Consumer >= leaves.Count || !routed.Add(route.Consumer) ||
                         route.Inputs is not { Count: > 0 } || route.Inputs.Distinct().Count() != route.Inputs.Count ||
-                        route.Inputs.Any(j => j < 0 || j >= route.Consumer || leaves[route.Consumer].Part is null && leaves[j].Part is null))
-                        throw new InvalidOperationException("Each route needs one distinct consumer and distinct earlier inputs. Each edge must touch a split part.");
+                        route.Inputs.Any(j => j < 0 || j >= leaves.Count || j == route.Consumer ||
+                            j > route.Consumer && corrections?.ContainsKey(leaves[route.Consumer].Source) != true ||
+                            leaves[route.Consumer].Part is null && leaves[j].Part is null))
+                        throw new InvalidOperationException("Use distinct valid inputs and a distinct consumer. Each edge must touch an edited part. Only a corrected consumer may add a later-listed input.");
                     inputsByLeaf[route.Consumer].AddRange(route.Inputs);
                 }
                 var owners = new Dictionary<SourceCheck, int>();
@@ -233,11 +234,14 @@ public sealed partial class SpecialistAgent
                     owners.Add(check, owner);
                 }
                 var tasks = new List<StoryTaskDraft>();
-                var ancestors = new List<HashSet<int>>();
-                for (int i = 0; i < leaves.Count; i++)
+                var order = DependencyOrder(inputsByLeaf);
+                var position = new int[leaves.Count];
+                var ancestors = new HashSet<int>[leaves.Count];
+                foreach (var i in order)
                 {
                     var inputs = inputsByLeaf[i];
-                    ancestors.Add(inputs.Concat(inputs.SelectMany(j => ancestors[j])).ToHashSet());
+                    position[i] = tasks.Count;
+                    ancestors[i] = inputs.Concat(inputs.SelectMany(j => ancestors[j])).ToHashSet();
                     var (source, part) = leaves[i];
                     var parent = draft.Tasks[source];
                     var owned = checks.Where(c => owners.TryGetValue(c, out var owner) ? owner == i : c.Source == source).ToArray();
@@ -259,7 +263,7 @@ public sealed partial class SpecialistAgent
                         browser = parent.BrowserVerification;
                     tasks.Add(parent with { Title = part?.Title ?? parent.Title, Description = part?.Test ?? parent.Description,
                         AccountableRoleKey = corrections?.ContainsKey(source) == true && part?.AccountableRoleKey is { } role ? role : parent.AccountableRoleKey,
-                        EarlierTaskIndexes = inputs, StoryCriterionIndexes = story.Select(c => c.Index).ToArray(),
+                        EarlierTaskIndexes = inputs.Select(j => position[j]).ToArray(), StoryCriterionIndexes = story.Select(c => c.Index).ToArray(),
                         AdditionalCriteria = [..test, ..extra.Select(c => c.Text)], PlanningCheckIndexes = planning.Select(c => c.Index).ToArray(),
                         InteractionCriteria = Enumerable.Range(0, live.Length).Where(j => live[j]).ToArray(), BrowserVerification = browser });
                 }
@@ -276,8 +280,23 @@ public sealed partial class SpecialistAgent
                 if (missing.Count > 0)
                     throw new InvalidOperationException("Route the missing dependencies (consumer choices <- input choices): " +
                         string.Join("; ", missing.Select(edge => $"[{string.Join(",", replacements[edge.Consumer])}] <- [{string.Join(",", replacements[edge.Input])}]")));
-                accepted = validate(new(tasks, draft.SetupTaskIndex is int setup ? leaves.FindIndex(l => l.Source == setup) : null));
+                accepted = validate(new(tasks, draft.SetupTaskIndex is int setup ? position[leaves.FindIndex(l => l.Source == setup)] : null));
+                mapSources?.Invoke(order.Select(i => leaves[i].Source).ToArray());
             }, MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
         return accepted!;
+    }
+
+    private static int[] DependencyOrder(IReadOnlyList<IReadOnlyList<int>> inputs)
+    {
+        var remaining = new SortedSet<int>(Enumerable.Range(0, inputs.Count));
+        var order = new List<int>(inputs.Count);
+        while (remaining.Count > 0)
+        {
+            var next = remaining.FirstOrDefault(i => !inputs[i].Any(remaining.Contains), -1);
+            if (next < 0) throw new InvalidOperationException("The revised ticket dependencies contain a cycle.");
+            remaining.Remove(next);
+            order.Add(next);
+        }
+        return order.ToArray();
     }
 }
