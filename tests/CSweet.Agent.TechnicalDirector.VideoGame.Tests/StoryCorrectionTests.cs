@@ -7,6 +7,31 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 public sealed partial class ProgressivePlanningTests
 {
     [Fact]
+    public async Task Recorded_revision_keeps_the_later_prerequisite_and_the_existing_downstream_consumer()
+    {
+        var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["Publish the combined result"] };
+        var tasks = Enumerable.Range(0, 24).Select(i => new SpecialistAgent.StoryTaskDraft(
+            $"Ticket {i}", $"Deliver output {i}", VideoGameWorkItemTypeKeys.Task, VideoGameRoleKeys.Engineer,
+            [], [], i == 23 ? [0] : [], [$"Output {i} exists"], "none", [],
+            i == 21 ? [0, 1, 3, 4, 5, 8, 9, 11, 12, 13, 14, 17, 20] : i == 23 ? [21] : [], [])).ToArray();
+        var correction = new SpecialistAgent.OutcomePart("Ticket 21", "Consume the output of ticket 22", "none", false)
+            { ReplacedAdditionalCriterionIndexes = [0] };
+        var edits = new SpecialistAgent.OutcomeInventory([[correction]]);
+        var routing = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "returned-ticket-later-input.json"));
+        var result = await SpecialistAgent.ReviewSegmentationAsync((_, type, _) => {
+            var json = type == typeof(SpecialistAgent.OutcomeInventory) ? JsonSerializer.Serialize(edits, Web) : routing;
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, json)) { FinishReason = ChatFinishReason.Stop });
+        }, [], new(tasks), value => SpecialistAgent.BindStoryTasks(value, story, []), default,
+            new Dictionary<int,string> { [21] = "Declare ticket 22 as a prerequisite." });
+
+        var order = result.Items.Select(i => i.Title).ToList();
+        Assert.Equal(new[] { "Ticket 22", "Ticket 21", "Ticket 23" }, order.TakeLast(3));
+        var byTitle = result.Items.ToDictionary(i => i.Title);
+        Assert.Contains(byTitle["Ticket 22"].ProposalKey, byTitle["Ticket 21"].DependencyProposalKeys);
+        Assert.Contains(byTitle["Ticket 21"].ProposalKey, byTitle["Ticket 23"].DependencyProposalKeys);
+    }
+
+    [Fact]
     public async Task First_review_that_restates_four_focused_tickets_keeps_their_dependencies_without_rerouting()
     {
         using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,

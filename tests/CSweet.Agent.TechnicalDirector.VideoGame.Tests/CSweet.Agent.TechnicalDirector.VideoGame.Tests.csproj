@@ -20,6 +20,7 @@
     <None Update="Fixtures/technical-review-consumer-finding.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-break-pin-index.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-breaker-story-1-routing.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/returned-ticket-later-input.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-break-setup-spike.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-break-roadmap-*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-break-first-increment-roadmap.json" CopyToOutputDirectory="PreserveNewest" />
