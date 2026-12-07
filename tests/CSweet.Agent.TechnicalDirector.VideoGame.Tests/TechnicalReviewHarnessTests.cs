@@ -332,7 +332,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
     private sealed class ReviewFixture
     {
         private readonly AgentTestRuntime runtime = new();
-        private readonly WorkExecutionAssignment assignment;
+        private WorkExecutionAssignment assignment;
         private readonly WorkItem item;
         private readonly Guid repository = Guid.NewGuid();
         private string[] files;
@@ -413,13 +413,15 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 PublishRecorded(supplied);
         }
 
-        public void PublishRecorded(JsonElement next)
+        public void PublishRecorded(JsonElement next, DateTimeOffset? publishedAt = null)
         {
             if (_candidate is { } previous)
             {
-                Assert.Equal(previous.GetProperty("planning").GetRawText(), next.GetProperty("planning").GetRawText());
+                Assert.True(JsonElement.DeepEquals(previous.GetProperty("planning"), next.GetProperty("planning")), "The two publications must share the same planning scope.");
                 Assert.Equal(previous.GetProperty("target").GetString(), next.GetProperty("target").GetString());
             }
+            assignment = assignment with { StageExecutionId = Guid.NewGuid(), AttemptId = Guid.NewGuid(),
+                Deadline = (publishedAt ?? DateTimeOffset.UtcNow).AddHours(2) };
             _candidate = next;
             publication = Guid.NewGuid();
             patch = next.GetProperty("patch").GetString()!;
