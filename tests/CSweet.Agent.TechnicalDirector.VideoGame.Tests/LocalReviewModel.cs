@@ -101,8 +101,23 @@ internal sealed class LocalReviewModel : IDisposable
             }
         EvidenceReads += contents.Count;
         if (Environment.GetEnvironmentVariable("CSWEET_REVIEW_USAGE_LOG") is { Length: > 0 } path)
+        {
+            object? capture = null;
+            var user = request.GetProperty("messages")[1].GetProperty("text").GetString();
+            if (user?.StartsWith('{') == true)
+            {
+                using var prompt = JsonDocument.Parse(user);
+                if (prompt.RootElement.TryGetProperty("captureEvidence", out var receipt))
+                {
+                    var page = prompt.RootElement.GetProperty("page");
+                    capture = receipt.ValueKind == JsonValueKind.Object
+                        ? new { excerpt = receipt.Clone(), length = page.GetProperty("text").GetString()!.Length }
+                        : new { document = page.GetProperty("file").GetString(), references = receipt.GetArrayLength() };
+                }
+            }
             await File.AppendAllTextAsync(path, JsonSerializer.Serialize(new { at = DateTimeOffset.UtcNow,
-                Calls, InputTokens, OutputTokens, evidenceReads = contents.Count }) + Environment.NewLine, ct);
+                Calls, InputTokens, OutputTokens, evidenceReads = contents.Count, capture }) + Environment.NewLine, ct);
+        }
         return JsonSerializer.SerializeToElement(new { text = answer.TryGetProperty("content", out var content) ? content.GetString() : null,
             contents, role = "assistant", finishReason = choice.GetProperty("finish_reason").GetString() });
     }

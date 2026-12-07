@@ -77,6 +77,23 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
     }
 
     [Fact]
+    public async Task Prism_21_reads_each_distinct_Chromium_capture_once_and_reviews_every_document_assertion()
+    {
+        var fixture = new ReviewFixture(2, 0) { Change = "shared-capture-finding" };
+        var paths = fixture.PublishScenarioRecords();
+        var result = await fixture.RunAsync();
+        Assert.Equal("rejected", result.OutcomeCode);
+        Assert.Contains(result.Diagnostics, d => d.Contains("suspended"));
+        Assert.Contains(result.Diagnostics, d => d.Contains("Chromium reported a failing scenario"));
+        Assert.Equal(1, fixture.Decisions);
+        // Two copies each of four distinct captures. A changed byte, build, or diff side
+        // must each receive independent inspection, including when pages split the JSON line.
+        Assert.Equal(4 * 30000, fixture.CapturePayloadSeen);
+        Assert.Equal(paths.Order(), fixture.AssertionsSeen.Order());
+        Assert.True(fixture.SawCaptureReferenceInSourceRead);
+    }
+
+    [Fact]
     public async Task Prism_Breaker_review_sees_the_listener_and_negative_assertion_at_the_final_decision()
     {
         var patch = "diff --git a/input.ts b/input.ts\n@@ -0,0 +1 @@\n+window.addEventListener('keydown', launch);\n" +
@@ -344,6 +361,9 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         public string Source { get; private set; } = "";
         public int FileCalls, SummaryCalls, Decisions, TransportReads, PromptCharacters, Peak;
         public int LowEffortRecordCalls, LowEffortOtherCalls;
+        public int CapturePayloadSeen;
+        public bool SawCaptureReferenceInSourceRead;
+        public HashSet<string> AssertionsSeen { get; } = [];
 
         private JsonElement? _candidate;
         public ReviewFixture(int fileCount, int targetSize, Func<JsonElement, CancellationToken, Task<JsonElement>>? inference = null, JsonElement? candidate = null)
@@ -399,6 +419,13 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 if (prompt.TryGetProperty("page", out var page))
                 {
                     FileCalls++;
+                    if (Change == "shared-capture-finding")
+                    {
+                        var sectionText = page.GetProperty("text").GetString()!;
+                        CapturePayloadSeen += sectionText.Count(c => c == '~');
+                        if (sectionText.Contains("independent-document-assertion"))
+                            AssertionsSeen.Add(page.GetProperty("file").GetString()!);
+                    }
                     Assert.DoesNotContain("implementationEvidence", prompt.GetRawText());
                     if (page.GetProperty("offset").GetInt32() == 0 && page.GetProperty("file").GetString() != "(patch)")
                         Assert.Single(page.GetProperty("text").GetString()!.Split("diff --git ").Skip(1));
@@ -406,6 +433,19 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 else if (prompt.TryGetProperty("notes", out _)) SummaryCalls++;
                 else if (!prompt.TryGetProperty("candidateSourceIndex", out _)) Decisions++;
                 if (inference is not null) return await inference(r, ct);
+                if (Change == "shared-capture-finding" && prompt.TryGetProperty("candidateSourceIndex", out _))
+                {
+                    if (!messages.Any(m => m.GetProperty("role").GetString() == "tool"))
+                        return JsonSerializer.SerializeToElement(new { role = "assistant", finishReason = "tool_calls",
+                            contents = new[] { new { kind = "function_call", callId = "capture-read", name = "read_candidate_evidence",
+                                arguments = new { path = "docs/scenario-records/4.md", literal = "~~~~", startLine = 1 } } } });
+                    var tool = messages.Single(m => m.GetProperty("role").GetString() == "tool").GetRawText();
+                    Assert.Contains("reviewedCapture", tool);
+                    Assert.Contains("Chromium reported a failing scenario", tool);
+                    Assert.DoesNotContain("~~~~~~~~", tool);
+                    SawCaptureReferenceInSourceRead = true;
+                    return JsonSerializer.SerializeToElement(new { role = "assistant", text = "Read complete." });
+                }
                 return JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(Answer(prompt), Json), role = "assistant" });
             });
             Publish(false);
@@ -477,6 +517,24 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
             Source = Hash(patch)[..40];
         }
 
+        public string[] PublishScenarioRecords()
+        {
+            var records = Enumerable.Range(0, 8).Select(i => $"docs/scenario-records/{i}.md").ToArray();
+            files = ["audio.js", .. records, "tests/capture.test.mjs"];
+            Publish(false);
+            foreach (var (file, i) in records.Select((file, i) => (file, i)))
+            {
+                var line = JsonSerializer.Serialize(new { contract = 1, build = new string(i / 2 == 1 ? 'c' : 'b', 64),
+                    scenarios = new[] { new { evidence = new string('~', 30000), passed = i / 2 != 2 } } });
+                var start = patch.IndexOf("diff --git a/" + file, StringComparison.Ordinal);
+                var end = patch.IndexOf("\ndiff --git ", start, StringComparison.Ordinal);
+                patch = patch.Insert(end < 0 ? patch.Length : end,
+                    $"\n+independent-document-assertion {file}\n{(i / 2 == 3 ? '-' : '+')}{line}\n");
+            }
+            Source = Hash(patch)[..40];
+            return records.Select(f => $"a/{f} b/{f}").ToArray();
+        }
+
         private GitMergeReview Read(ReviewGitMergeRequest r)
         {
             if (r.DiffRead is null && !r.IncludePatch) referenceReads++;
@@ -508,6 +566,11 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
             if (prompt.TryGetProperty("page", out var page))
             {
                 var text = page.GetProperty("text").GetString()!;
+                if (Change == "shared-capture-finding" && prompt.TryGetProperty("captureEvidence", out var capture) &&
+                    capture.ValueKind == JsonValueKind.Object && text.Contains("\"passed\":false"))
+                    return new { summary = "The recorded scenario failed.", observations = Array.Empty<string>(),
+                        questions = Array.Empty<string>(), blockingFindings = new[] { new { path = "docs/scenario-records/4.md",
+                            problem = "Chromium reported a failing scenario", evidence = "passed is false", correction = "Fix the failing scenario." } } };
                 if (Change == "consumer-finding" && text.Contains("export function onReady"))
                 {
                     var finding = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,

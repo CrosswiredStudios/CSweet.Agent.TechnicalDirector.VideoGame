@@ -11,6 +11,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
     private readonly ReviewTestSources _testSources = new();
     private (string Decision, List<object> Evidence)? _selectedSource;
     private readonly ReviewObservationCopies _copies = new();
+    private ScenarioCaptureReview? _scenarioCaptures;
     private readonly BrowserInteractionReviewEvidence _interactionSource = new();
     private static readonly JsonSerializerOptions PromptJson = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -111,6 +112,17 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             _testSources.Observe(data);
             _interactionSource.Observe(data);
             var guidance = "Summarize the supplied excerpt and cite concrete defects visible here. For input handlers and tests, check the actual event target and whether a prohibited state can skip an assertion. The final reviewer judges coverage across files.";
+            if (readPatch is not null && data.TryGetProperty("page", out var recordPage) &&
+                ScenarioCaptureReview.IsRecord(recordPage.GetProperty("file").GetString()!))
+            {
+                _scenarioCaptures ??= new(await readPatch(cancellationToken));
+                var captureInput = (ChatMessage[])input.Clone();
+                captureInput[0] = new(ChatRole.System, input[0].Text +
+                    " Inspect the Chromium measurements and their diff side. A capture evidence reference supplies the existing judgment for those exact bytes. " +
+                    "Keep failed or unmeasured cases, questions and blockers. Evaluate surrounding document claims independently.");
+                var reviewed = await _scenarioCaptures.ReviewAsync(captureInput, options, InnerClient, recordPage, cancellationToken);
+                if (reviewed is not null) return reviewed;
+            }
             if (section is not null)
             {
                 if (options.Reasoning?.Effort is null)
@@ -173,7 +185,8 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                     var key = data.GetRawText();
                     if (_selectedSource is not { } retained || retained.Decision != key)
                     {
-                        var reader = new CandidateEvidenceReader(await readPatch(cancellationToken));
+                        var reader = new CandidateEvidenceReader(await readPatch(cancellationToken),
+                            _scenarioCaptures is null ? null : _scenarioCaptures.ForSourceRead);
                         _selectedSource = (key, await reader.SelectAsync(InnerClient, data, cancellationToken));
                     }
                     decision["selectedSourceEvidence"] = JsonSerializer.SerializeToNode(_selectedSource.Value.Evidence, PromptJson);
