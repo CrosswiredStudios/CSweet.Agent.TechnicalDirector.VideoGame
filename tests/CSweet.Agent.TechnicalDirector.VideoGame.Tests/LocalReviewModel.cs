@@ -13,12 +13,22 @@ public class LocalReviewFactAttribute : FactAttribute
     }
 }
 
-public sealed class TicketReplayFactAttribute : LocalReviewFactAttribute
+public class TicketReplayFactAttribute : LocalReviewFactAttribute
 {
     public TicketReplayFactAttribute()
     {
         if (!File.Exists(Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE")))
             Skip = "Supply a captured ticket publication with CSWEET_REVIEW_FIXTURE.";
+    }
+}
+
+public sealed class FindingReplayFactAttribute : TicketReplayFactAttribute
+{
+    public FindingReplayFactAttribute()
+    {
+        if (Skip is null && !JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE")!))
+            .TryGetProperty("expectedFindingOutcome", out _))
+            Skip = "Supply a single-finding control with an independently established verdict.";
     }
 }
 
@@ -30,16 +40,45 @@ internal sealed class LocalReviewModel : IDisposable
     public int Calls { get; private set; }
     public int InputTokens { get; private set; }
     public int OutputTokens { get; private set; }
-    public void ResetUsage() => Calls = InputTokens = OutputTokens = 0;
+    public int EvidenceReads { get; private set; }
+    public void ResetUsage() => Calls = InputTokens = OutputTokens = EvidenceReads = 0;
 
     public async Task<JsonElement> ReplyAsync(JsonElement request, CancellationToken ct)
     {
         var endpoint = Environment.GetEnvironmentVariable("CSWEET_REVIEW_MODEL_URL")!.TrimEnd('/') + "/chat/completions";
-        var messages = request.GetProperty("messages").EnumerateArray().Select(m => new
-            { role = m.GetProperty("role").GetString(), content = m.GetProperty("text").GetString() }).ToArray();
+        var messages = new List<object>();
+        foreach (var message in request.GetProperty("messages").EnumerateArray())
+        {
+            var calls = new List<object>();
+            var results = new List<object>();
+            foreach (var part in message.GetProperty("contents").EnumerateArray())
+            {
+                switch (part.GetProperty("kind").GetString())
+                {
+                    case "function_call":
+                        calls.Add(new { id = part.GetProperty("callId"), type = "function",
+                            function = new { name = part.GetProperty("name"), arguments = part.GetProperty("arguments").GetRawText() } });
+                        break;
+                    case "function_result":
+                        results.Add(new { role = "tool", tool_call_id = part.GetProperty("callId"),
+                            content = part.GetProperty("result").ToString() });
+                        break;
+                }
+            }
+            if (calls.Count > 0)
+                messages.Add(new { role = "assistant", content = message.GetProperty("text"), tool_calls = calls });
+            else if (results.Count == 0)
+                messages.Add(new { role = message.GetProperty("role"), content = message.GetProperty("text") });
+            messages.AddRange(results);
+        }
         var body = JsonSerializer.SerializeToNode(new { model = Environment.GetEnvironmentVariable("CSWEET_REVIEW_MODEL"), messages, temperature = 0,
-            max_tokens = Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE") is null ? 4096 : 32768, response_format = new { type = "json_schema", json_schema = new { name = "technical_review",
-                schema = request.GetProperty("responseSchema") } } })!.AsObject();
+            max_tokens = Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE") is null ? 4096 : 32768 })!.AsObject();
+        if (request.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array && tools.GetArrayLength() > 0)
+            body["tools"] = JsonSerializer.SerializeToNode(tools.EnumerateArray().Select(tool => new { type = "function",
+                function = new { name = tool.GetProperty("name"), description = tool.GetProperty("description"),
+                    parameters = tool.GetProperty("jsonSchema") } }));
+        if (request.TryGetProperty("responseSchema", out var schema) && schema.ValueKind == JsonValueKind.Object)
+            body["response_format"] = JsonSerializer.SerializeToNode(new { type = "json_schema", json_schema = new { name = "technical_review", schema } });
         if (request.TryGetProperty("reasoningEffort", out var effort) &&
             effort.Deserialize<Microsoft.Extensions.AI.ReasoningEffort?>() is { } level)
             body["reasoning_effort"] = level.ToString().ToLowerInvariant();
@@ -51,11 +90,21 @@ internal sealed class LocalReviewModel : IDisposable
         Calls++;
         InputTokens += usage.GetProperty("prompt_tokens").GetInt32();
         OutputTokens += usage.GetProperty("completion_tokens").GetInt32();
+        var answer = choice.GetProperty("message");
+        var contents = new List<object>();
+        if (answer.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind == JsonValueKind.Array)
+            foreach (var call in toolCalls.EnumerateArray())
+            {
+                var function = call.GetProperty("function");
+                contents.Add(new { kind = "function_call", callId = call.GetProperty("id"), name = function.GetProperty("name"),
+                    arguments = JsonSerializer.Deserialize<JsonElement>(function.GetProperty("arguments").GetString()!) });
+            }
+        EvidenceReads += contents.Count;
         if (Environment.GetEnvironmentVariable("CSWEET_REVIEW_USAGE_LOG") is { Length: > 0 } path)
             await File.AppendAllTextAsync(path, JsonSerializer.Serialize(new { at = DateTimeOffset.UtcNow,
-                Calls, InputTokens, OutputTokens }) + Environment.NewLine, ct);
-        return JsonSerializer.SerializeToElement(new { text = choice.GetProperty("message").GetProperty("content").GetString(),
-            role = "assistant", finishReason = choice.GetProperty("finish_reason").GetString() });
+                Calls, InputTokens, OutputTokens, evidenceReads = contents.Count }) + Environment.NewLine, ct);
+        return JsonSerializer.SerializeToElement(new { text = answer.TryGetProperty("content", out var content) ? content.GetString() : null,
+            contents, role = "assistant", finishReason = choice.GetProperty("finish_reason").GetString() });
     }
 
     public void Dispose() => http.Dispose();
