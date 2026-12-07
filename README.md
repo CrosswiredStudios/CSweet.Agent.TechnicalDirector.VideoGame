@@ -1,6 +1,6 @@
-# Technical Director 6.15.34
+# Technical Director 6.15.35
 
-Victor can revise an existing ticket to depend on a later-listed prerequisite while preserving the ticket keys and checking the revised graph for cycles. [Release notes](releases/6.15.34.md)
+When a candidate includes changed tests, Victor can search the published diff and read numbered lines before resolving technical review findings. [Release notes](releases/6.15.35.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 

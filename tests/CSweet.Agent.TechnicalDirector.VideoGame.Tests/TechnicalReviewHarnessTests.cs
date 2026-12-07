@@ -24,12 +24,38 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var result = await fixture.RunAsync();
         output.WriteLine(JsonSerializer.Serialize(new { result.OutcomeCode, result.Summary, result.Diagnostics, model.Calls,
-            model.InputTokens, model.OutputTokens, fixture.TransportReads, fixture.PromptCharacters,
+            model.InputTokens, model.OutputTokens, model.EvidenceReads, fixture.TransportReads,
             elapsedSeconds = clock.Elapsed.TotalSeconds, result.Output }, Json));
         Assert.Contains(result.OutcomeCode, new[] { "approved", "rejected" });
         Assert.Equal(input.GetProperty("patch").GetString()!.Length, result.Output.GetProperty("coveredCharacters").GetInt32());
         if (Environment.GetEnvironmentVariable("CSWEET_REVIEW_EXPECTED_OUTCOME") is { Length: > 0 } expected)
             Assert.Equal(expected, result.OutcomeCode);
+    }
+
+    // An isolated re-review experiment. File transport and candidate identity checks run normally.
+    // Reference-only page receipts reserve live inference for the disputed criterion and source reads.
+    [FindingReplayFact, Trait("Category", "LocalInference")]
+    public async Task Review_one_recorded_finding_from_source_references()
+    {
+        var input = JsonDocument.Parse(await File.ReadAllTextAsync(Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE")!)).RootElement;
+        var expected = input.GetProperty("expectedFindingOutcome").GetString();
+        using var model = new LocalReviewModel();
+        var fixture = new ReviewFixture(2, 0, (request, ct) =>
+        {
+            var data = JsonSerializer.Deserialize<JsonElement>(request.GetProperty("messages")[1].GetProperty("text").GetString()!);
+            if (!data.TryGetProperty("page", out var page)) return model.ReplyAsync(request, ct);
+            var receipt = new { summary = "Candidate source available in " + page.GetProperty("file").GetString(),
+                blockingFindings = Array.Empty<object>(), observations = Array.Empty<string>(), questions = Array.Empty<string>() };
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(receipt) }));
+        }, input);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await fixture.RunAsync();
+        output.WriteLine(JsonSerializer.Serialize(new { result.OutcomeCode, result.Summary, result.Diagnostics, model.Calls,
+            model.InputTokens, model.OutputTokens, model.EvidenceReads, elapsedSeconds = clock.Elapsed.TotalSeconds, result.Output }, Json));
+        Assert.Equal(expected, result.OutcomeCode);
+        if (Environment.GetEnvironmentVariable("CSWEET_REVIEW_BASELINE") != "1")
+            Assert.True(model.EvidenceReads > 0, "The judgment must consult the candidate through a source read.");
+        Assert.Equal(input.GetProperty("source").GetString(), result.Output.GetProperty("sourceCommitSha").GetString());
     }
 
     [Theory]
@@ -70,6 +96,8 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     observations = Array.Empty<string>(), questions = Array.Empty<string>() };
             else
             {
+                if (prompt.TryGetProperty("candidateSourceIndex", out _))
+                    return Task.FromResult(JsonSerializer.SerializeToElement(new { role = "assistant", text = "Use the interaction excerpts." }));
                 var snippets = string.Join("\n", prompt.GetProperty("interactionSourceExcerpts").EnumerateArray().Select(s => s.GetProperty("text").GetString()));
                 Assert.Contains("window.addEventListener", snippets);
                 Assert.Contains("if (entry.launchCount === 0)", snippets);
@@ -87,11 +115,11 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
     }
 
     [Fact]
-    public async Task Prism_Breaker_full_test_resolves_the_idle_claim_and_returns_both_remaining_blockers()
+    public async Task Prism_Breaker_reads_the_disputed_assertion_and_returns_both_remaining_blockers()
     {
         const string path = "scripts/test-ball-launch.mjs";
         var source = "function judge(events) { if (!events.length) return; }\n" +
-            string.Concat(Enumerable.Repeat("// earlier setup and other input cases\n", 800)) +
+            string.Concat(Enumerable.Repeat("// earlier setup and other input cases\n", 3400)) +
             "judge(events); assert.equal(readProbe.velocityBeforeX, 0); assert.equal(readProbe.velocityBeforeY, 0);\n" +
             "window.addEventListener('keydown', launch);\nconst NOT_MEASURED = 'not-measured-in-this-run';\n" +
             "checks.push({\n name: 'the input is measured on this load',\n expected: NOT_MEASURED,\n observed: NOT_MEASURED,\n comparison: 'equals',\n evidence: [entry],\n criterion: CRITERION\n});\n";
@@ -101,7 +129,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
             string.Concat(lines.Select(l => "+" + l + "\n"));
         patch += "diff --git a/docs/qa.md b/docs/qa.md\n@@ -0,0 +1 @@\n+| the input is measured on this load | | equals | not-measured-in-this-run | not-measured-in-this-run | 0 | pass |\n";
         var (_, input) = WorkflowReviewAssignmentTests.Create("technical-review", "game-technical-director");
-        var fixture = new ReviewFixture(2, 0, (request, _) =>
+        var fixture = new ReviewFixture(2, 0, (request, cancellationToken) =>
         {
             var messages = request.GetProperty("messages");
             var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
@@ -112,11 +140,21 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     evidence = "judge returns early.", correction = "Check idle velocity." } } : [];
                 reply = new { summary = "Input test section.", blockingFindings = issues, observations = Array.Empty<string>(), questions = Array.Empty<string>() };
             }
+            else if (prompt.TryGetProperty("candidateSourceIndex", out var index))
+            {
+                Assert.Contains(index.EnumerateArray(), file => file.GetProperty("path").GetString() == path);
+                if (!messages.EnumerateArray().Any(m => m.GetProperty("role").GetString() == "tool"))
+                    return Task.FromResult(JsonSerializer.SerializeToElement(new { role = "assistant", finishReason = "tool_calls",
+                        contents = new[] { new { kind = "function_call", callId = "verify-caller", name = "read_candidate_evidence",
+                            arguments = new { path, literal = "assert.equal(readProbe.velocityBeforeX", startLine = 1 } } } }));
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { role = "assistant", text = "Read complete." }));
+            }
             else
             {
-                var test = Assert.Single(prompt.GetProperty("candidateTests").EnumerateArray());
-                Assert.True(test.GetProperty("complete").GetBoolean());
-                Assert.Equal(source, test.GetProperty("text").GetString());
+                Assert.False(prompt.TryGetProperty("candidateTests", out _));
+                var evidence = prompt.GetProperty("selectedSourceEvidence").GetRawText();
+                Assert.Contains("velocityBeforeY", evidence);
+                Assert.DoesNotContain("function judge(events)", evidence);
                 Assert.Contains("every independently supported blocker", messages[0].GetProperty("text").GetString());
                 Assert.Contains("out-of-scope target through its admission guard", messages[0].GetProperty("text").GetString());
                 Assert.Contains("individual assertion results and published criterion records separately", messages[0].GetProperty("text").GetString());
@@ -297,7 +335,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         private readonly WorkExecutionAssignment assignment;
         private readonly WorkItem item;
         private readonly Guid repository = Guid.NewGuid();
-        private readonly string[] files;
+        private string[] files;
         private readonly int targetSize;
         private string patch = "";
         private Guid publication;
@@ -307,7 +345,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         public int FileCalls, SummaryCalls, Decisions, TransportReads, PromptCharacters, Peak;
         public int LowEffortRecordCalls, LowEffortOtherCalls;
 
-        private readonly JsonElement? _candidate;
+        private JsonElement? _candidate;
         public ReviewFixture(int fileCount, int targetSize, Func<JsonElement, CancellationToken, Task<JsonElement>>? inference = null, JsonElement? candidate = null)
         {
             _candidate = candidate;
@@ -366,17 +404,27 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                         Assert.Single(page.GetProperty("text").GetString()!.Split("diff --git ").Skip(1));
                 }
                 else if (prompt.TryGetProperty("notes", out _)) SummaryCalls++;
-                else Decisions++;
+                else if (!prompt.TryGetProperty("candidateSourceIndex", out _)) Decisions++;
                 if (inference is not null) return await inference(r, ct);
                 return JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(Answer(prompt), Json), role = "assistant" });
             });
             Publish(false);
             if (candidate is { } supplied)
+                PublishRecorded(supplied);
+        }
+
+        public void PublishRecorded(JsonElement next)
+        {
+            if (_candidate is { } previous)
             {
-                patch = supplied.GetProperty("patch").GetString()!;
-                Source = supplied.GetProperty("source").GetString()!;
-                files = supplied.GetProperty("files").Deserialize<string[]>()!;
+                Assert.Equal(previous.GetProperty("planning").GetRawText(), next.GetProperty("planning").GetRawText());
+                Assert.Equal(previous.GetProperty("target").GetString(), next.GetProperty("target").GetString());
             }
+            _candidate = next;
+            publication = Guid.NewGuid();
+            patch = next.GetProperty("patch").GetString()!;
+            Source = next.GetProperty("source").GetString()!;
+            files = next.GetProperty("files").Deserialize<string[]>()!;
         }
 
         public void Publish(bool fixedAudio)

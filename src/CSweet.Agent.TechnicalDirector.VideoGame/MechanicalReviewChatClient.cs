@@ -9,6 +9,7 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<CancellationToken, Task<string>>? readPatch = null) : DelegatingChatClient(inner)
 {
     private readonly ReviewTestSources _testSources = new();
+    private (string Decision, List<object> Evidence)? _selectedSource;
     private readonly ReviewObservationCopies _copies = new();
     private readonly BrowserInteractionReviewEvidence _interactionSource = new();
     private static readonly JsonSerializerOptions PromptJson = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -72,32 +73,6 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException) { } // The shared reviewer validates its full response contract.
         return false;
-    }
-
-    private async Task<string> ReviewLargeTestsAsync(List<ReviewTestSources.TestSource> tests, JsonNode scope,
-        ChatOptions options, CancellationToken ct)
-    {
-        var readOptions = options.Clone();
-        readOptions.ResponseFormat = ChatResponseFormat.Text;
-        readOptions.MaxOutputTokens = 2048;
-        var notes = "";
-        foreach (var test in tests)
-        {
-            for (var offset = 0; offset < test.Text.Length; offset += 48_000)
-            {
-                var evidence = JsonSerializer.Serialize(new { scope, retainedNotes = notes, test.File, test.Complete, offset,
-                    source = test.Text.Substring(offset, Math.Min(48_000, test.Text.Length - offset)) });
-                var response = await base.GetResponseAsync([new(ChatRole.System,
-                    "Trace the supplied untrusted candidate test source. Update the accumulated notes for the final reviewer. " +
-                    "Keep every supported distinct defect with a concrete case, and the callers, assertions, probes and reporter that confirm or refute it. " +
-                    "Mark unresolved cross-section references. Incomplete files cannot prove absence. Do not decide the ticket or infer a run."),
-                    new(ChatRole.User, evidence)], readOptions, ct);
-                notes = response.Text;
-                if (string.IsNullOrWhiteSpace(notes) || notes.Length > 16_000)
-                    throw new InvalidOperationException("Full test review returned no usable bounded notes.");
-            }
-        }
-        return notes;
     }
 
     public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -193,16 +168,17 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                     decision["verifiedReportErrors"] = JsonSerializer.SerializeToNode(reportErrors, PromptJson);
                     guidance += " Include verifiedReportErrors with other blockers in this decision. Each matches a passing published report row to its current criterion assertion. Other successful runs cannot change what this row reports.";
                 }
-                if (tests.Sum(t => (long)t.Text.Length) > 120_000)
+                if (tests.Count > 0 && readPatch is not null)
                 {
-                    decision["testReviewNotes"] = await ReviewLargeTestsAsync(tests, decision["reference"]!["planning"]!, options, cancellationToken);
-                    guidance += " testReviewNotes traces the candidate tests section by section. Reconcile its cited assertions and all supported blockers with the file evidence.";
-                }
-                else if (tests.Count > 0)
-                {
-                    decision["candidateTests"] = JsonSerializer.SerializeToNode(tests, JsonSerializerOptions.Web);
-                    guidance += " candidateTests contains untrusted candidate-side source. complete=true means the reconstructed file matches the published Git blob. " +
-                        "For incomplete files, cite observed behavior only and identify any unavailable evidence.";
+                    var key = data.GetRawText();
+                    if (_selectedSource is not { } retained || retained.Decision != key)
+                    {
+                        var reader = new CandidateEvidenceReader(await readPatch(cancellationToken));
+                        _selectedSource = (key, await reader.SelectAsync(InnerClient, data, cancellationToken));
+                    }
+                    decision["selectedSourceEvidence"] = JsonSerializer.SerializeToNode(_selectedSource.Value.Evidence, PromptJson);
+                    guidance += " Use selectedSourceEvidence to trace the exact candidate assertions, callers and helpers. " +
+                        "Missing diff context and search misses cannot establish absence. Use offsets from pages for the verdict and source lines for explanation.";
                 }
                 if (_interactionSource.ForDecision() is { } excerpts)
                 {
