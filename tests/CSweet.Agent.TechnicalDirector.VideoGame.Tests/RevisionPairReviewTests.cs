@@ -6,6 +6,30 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed partial class TechnicalReviewHarnessTests
 {
+    [Fact]
+    public async Task New_publication_receives_a_review_assignment_after_the_previous_deadline()
+    {
+        var (_, input) = WorkflowReviewAssignmentTests.Create("technical-review", "game-technical-director");
+        var first = JsonSerializer.SerializeToElement(new { title = "Emit only when ready", patch =
+            "diff --git a/audio.js b/audio.js\n--- a/audio.js\n+++ b/audio.js\n@@ -0,0 +1 @@\n+if (ctx.state !== 'running') return;\n",
+            source = new string('a', 40), target = new string('b', 40), files = new[] { "audio.js" },
+            validations = new[] { new CSweet.Agent.SDK.GitValidationResult("node --test audio.test.js", true, 0, "1 passed") },
+            planning = input.Planning! with { Requirements = [Criterion], AcceptanceCriteria = [Criterion], Verifications = [] } }, Json);
+        var fixture = new ReviewFixture(2, 0, candidate: first);
+        fixture.PublishRecorded(first, DateTimeOffset.UtcNow.AddDays(-1));
+        var expired = await fixture.RunAsync();
+        Assert.Equal("blocked", expired.OutcomeCode);
+        Assert.Contains("deadline", expired.Summary, StringComparison.OrdinalIgnoreCase);
+        var next = System.Text.Json.Nodes.JsonNode.Parse(first.GetRawText())!;
+        next["source"] = new string('c', 40);
+        var publication = JsonSerializer.SerializeToElement(next);
+        fixture.PublishRecorded(publication);
+        var reviewed = await fixture.RunAsync();
+        Assert.True(reviewed.OutcomeCode == "approved", reviewed.Summary + " " + string.Join(" ", reviewed.Diagnostics));
+        Assert.Equal(publication.GetProperty("source").GetString(), reviewed.Output.GetProperty("sourceCommitSha").GetString());
+        Assert.Equal(1, fixture.Decisions);
+    }
+
     private sealed class RevisionPairFactAttribute : LocalReviewFactAttribute
     {
         public RevisionPairFactAttribute()

@@ -1,6 +1,6 @@
-# Technical Director 6.15.35
+# Technical Director 6.15.36
 
-When a candidate includes changed tests, Victor can search the published diff and read numbered lines before resolving technical review findings. [Release notes](releases/6.15.35.md)
+The revision-pair benchmark gives each published candidate its own review assignment and deadline. [Release notes](releases/6.15.36.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 
