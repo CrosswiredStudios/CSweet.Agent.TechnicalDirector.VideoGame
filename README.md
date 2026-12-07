@@ -1,6 +1,6 @@
-# Technical Director 6.15.36
+# Technical Director 6.15.37
 
-The revision-pair benchmark gives each published candidate its own review assignment and deadline. [Release notes](releases/6.15.36.md)
+Victor reviews identical Chromium captures once per build and keeps the assertions from each scenario record. [Release notes](releases/6.15.37.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 

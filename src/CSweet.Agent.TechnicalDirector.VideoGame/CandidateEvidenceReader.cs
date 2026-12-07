@@ -10,8 +10,11 @@ internal sealed class CandidateEvidenceReader
     private sealed record Line(int Number, string Text);
     private readonly Dictionary<string, List<Line>> files = new(StringComparer.Ordinal);
 
-    internal CandidateEvidenceReader(string patch)
+    private readonly Func<string, string, string>? projectLine;
+
+    internal CandidateEvidenceReader(string patch, Func<string, string, string>? projectLine = null)
     {
+        this.projectLine = projectLine;
         List<Line>? lines = null;
         var number = 0;
         using var reader = new StringReader(patch);
@@ -98,16 +101,17 @@ internal sealed class CandidateEvidenceReader
         foreach (var (file, lines) in files)
         {
             if (path.Length != 0 && path != file) continue;
+            Line Visible(Line line) => projectLine is null ? line : line with { Text = projectLine(file, line.Text) };
             var matches = lines.Where(l => l.Number >= Math.Max(1, startLine));
             if (literal.Length == 0)
             {
-                results.Add(new { path = file, lines = matches.Take(16).ToArray() });
+                results.Add(new { path = file, lines = matches.Take(16).Select(Visible).ToArray() });
                 break;
             }
             foreach (var match in matches.Where(l => l.Text.Contains(literal, StringComparison.OrdinalIgnoreCase)))
             {
                 results.Add(new { path = file, matchLine = match.Number,
-                    lines = lines.Where(l => Math.Abs((long)l.Number - match.Number) <= 2).ToArray() });
+                    lines = lines.Where(l => Math.Abs((long)l.Number - match.Number) <= 2).Select(Visible).ToArray() });
                 if (results.Count == 4) return new { results, limitReached = true };
             }
         }
