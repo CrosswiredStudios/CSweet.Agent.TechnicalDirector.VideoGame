@@ -102,6 +102,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 "do not establish a defect in this ticket. Report concrete defects introduced by the patch, including violations of applicable constraints. " +
                 "For a setup ticket, judge the delivered artifact and checks against the approved inputs and requirements. " +
                 "For each blocker identify the required behavior it breaks. Record optional hardening as an observation. " +
+                "When a requirement says wrong behavior must fail, distinguish proof that the runner executed from proof that its assertions detect that wrong behavior. Inspect the expected and observed values or a measured negative control before deciding. " +
                 "Report a common cause once and grade each criterion against its own evidence. A repeated QA capture refers to the same evidence. " +
                 "Judge input cases against the actual source and assertions. Verify where handlers attach, which event targets they accept, and what the negative test rejects. " +
                 "Trace a prohibited initial state through conditional assertions: a check skipped on that state supplies no proof. A positive command receipt cannot establish a condition the test never asserts. " +
