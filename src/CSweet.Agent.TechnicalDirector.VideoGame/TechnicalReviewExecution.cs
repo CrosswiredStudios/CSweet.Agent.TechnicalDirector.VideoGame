@@ -38,8 +38,8 @@ public sealed partial class SpecialistAgent
                 return source.DiffSummary;
             }
             var result = await DeliveryTaskTechnicalReview.ExecuteAsync(assignment, context,
-                new MechanicalReviewChatClient(context.CreateChatClient(new AgentLlmSelection(Settings.GetGuid("llmProviderId") ??
-                    throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel"))), ReadReviewPatch), token);
+                new MechanicalReviewChatClient(new ReviewInferenceClient(context.CreateChatClient(new AgentLlmSelection(Settings.GetGuid("llmProviderId") ??
+                    throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel")))), ReadReviewPatch), token);
             if (source is not null && result.Value?.Deserialize<WorkExecutionOutcomeV1>(JsonSerializerOptions.Web) is { } verdict &&
                 (verdict.Output.GetProperty("sourceCommitSha").GetString() != source.CandidateCommitSha ||
                  verdict.Output.GetProperty("targetCommitSha").GetString() != source.TargetCommitSha))

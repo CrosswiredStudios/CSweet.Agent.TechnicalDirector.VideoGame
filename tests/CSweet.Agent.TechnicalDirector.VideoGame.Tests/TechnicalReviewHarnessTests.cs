@@ -346,6 +346,27 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         output.WriteLine($"Provider reported {model.InputTokens:N0} input and {model.OutputTokens:N0} output tokens over {model.Calls} calls.");
     }
 
+    [Theory, Trait("Category", "AgentHarness")]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Interrupted_review_resumes_at_failed_judgment_and_keeps_candidate_receipts(int failures)
+    {
+        var fixture = new ReviewFixture(2, 0) { DecisionFailures = failures };
+        fixture.Publish(fixedAudio: true);
+        var result = await fixture.RunAsync();
+        Assert.Equal(failures, fixture.FailedCalls);
+        if (failures == 3)
+        {
+            Assert.Equal("blocked", result.OutcomeCode);
+            Assert.Contains("provider operator", result.Summary);
+            result = await fixture.RunAsync(); // New AgentTestHost over the retained operating state.
+            Assert.Equal(0, fixture.FileCalls);
+        }
+        Assert.True(result.OutcomeCode == "approved", result.Summary);
+        Assert.Equal(fixture.Source, result.Output.GetProperty("sourceCommitSha").GetString());
+        Assert.Equal(1, fixture.Decisions);
+    }
+
     private sealed class ReviewFixture
     {
         private readonly AgentTestRuntime runtime = new();
@@ -361,6 +382,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         public string Source { get; private set; } = "";
         public int FileCalls, SummaryCalls, Decisions, TransportReads, PromptCharacters, Peak;
         public int LowEffortRecordCalls, LowEffortOtherCalls;
+        public int DecisionFailures, FailedCalls;
         public int CapturePayloadSeen;
         public bool SawCaptureReferenceInSourceRead;
         public HashSet<string> AssertionsSeen { get; } = [];
@@ -409,6 +431,11 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 PromptCharacters += size;
                 Peak = Math.Max(Peak, size);
                 var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
+                if (prompt.TryGetProperty("reference", out _) && !prompt.TryGetProperty("page", out _) && FailedCalls < DecisionFailures)
+                {
+                    FailedCalls++;
+                    throw new HttpRequestException("Temporary provider failure", null, System.Net.HttpStatusCode.ServiceUnavailable);
+                }
                 if (r.TryGetProperty("reasoningEffort", out var effort) &&
                     effort.Deserialize<Microsoft.Extensions.AI.ReasoningEffort?>() == Microsoft.Extensions.AI.ReasoningEffort.Low)
                 {
