@@ -70,7 +70,8 @@ internal sealed class CriterionReportEvidence
                     text.Contains("unmeasured", StringComparison.OrdinalIgnoreCase);
             }
             if (extra.Any(Same) || Enumerable.Range(0, resolutions.Count).Any(i =>
-                resolutions[i]?["resolved"]?.ToJsonString() == "false" && Same(JsonNode.Parse(findings[i].GetProperty("finding").GetRawText())))) continue;
+                resolutions[i]?["disposition"]?.ToString() == "unresolved" &&
+                Same(JsonNode.Parse(findings[i].GetProperty("finding").GetRawText())))) continue;
             extra.Add(JsonSerializer.SerializeToNode(error, JsonSerializerOptions.Web));
             changed = true;
         }

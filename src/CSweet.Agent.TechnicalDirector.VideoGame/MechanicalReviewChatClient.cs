@@ -106,7 +106,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 "Report a common cause once and grade each criterion against its own evidence. A repeated QA capture refers to the same evidence. " +
                 "Judge input cases against the actual source and assertions. Verify where handlers attach, which event targets they accept, and what the negative test rejects. " +
                 "Trace a prohibited initial state through conditional assertions: a check skipped on that state supplies no proof. A positive command receipt cannot establish a condition the test never asserts. " +
-                "Write the ticket summary in two short sentences: name the most important remaining change and the check that demonstrates it. " +
+                "On approval, summarize which required behavior the evidence supports. Only on rejection, name the most important required repair and the check that demonstrates it. " +
                 "On re-review, say which earlier correction you verified. Put detailed receipts in the criterion evidence.";
             using var evidence = JsonDocument.Parse(input[1].Text!);
             var data = evidence.RootElement;
@@ -136,6 +136,8 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             if (schema.GetProperty("properties").TryGetProperty("criteria", out _))
             {
                 guidance = decisionGuidance + " Treat explicit source, target, input and state limits in the approved requirements and assumptions as part of the contract, including when the shorter acceptance sentence omits them. " +
+                    "For local preview verification the browser and its child server use the assigned guest's loopback. Separate VMs cannot supply that listener. A same-guest process can: check whether the supported flow or current evidence actually establishes that precondition. " +
+                    "Apply the same test to prior filesystem state. Do not require an adversarial fixture for a state outside the declared starting conditions. Preserve useful hardening as advisory; if evidence is genuinely inconclusive, identify the independent check that would settle the required behavior. " +
                     "If the declared environment assumes input is scoped to one surface, follow the actual event propagation. A focused positive test proves only that input on the allowed surface works. " +
                     "For each scoped handler trace the same input on an out-of-scope target through its admission guard, state change and emitted event. If that input reaches the effect, keep the blocker; relaxing the scope requires an owner decision. " +
                     "Evaluate the runner exit, individual assertion results and published criterion records separately. " +
@@ -202,6 +204,12 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 input[1] = new(ChatRole.User, decision.ToJsonString(PromptJson));
                 guidance += $" Return exactly {criteria} criterion judgments, one per entry in reference.planning.acceptanceCriteria in order, " +
                     $"and exactly {findings} finding resolutions. Constraints, notes and receipts supply evidence and never create extra grading rows.";
+                guidance += " Before deciding each finding, identify its trigger. For a clean-checkout verification, begin with the submitted files and the processes started by the supported workflow. " +
+                    "An occupied port needs evidence of an earlier listener in that guest or a workflow that starts competing listeners. A corrupt prior record needs a corrupt submitted file, a supported writer that produces it, or a requirement to handle it. " +
+                    "A source branch that could consume such state does not establish that state. When the trigger is only introduced by dirtying the checkout or manually changing the environment, choose disposition advisory. " +
+                    "Do not fail a criterion, request another run, or demand proof of absence on that basis. Grade the actual observation independently, including any failed current-candidate check. This rule applies to all environment and data prerequisites. " +
+                    "For a private measurement produced and consumed inside the candidate, trace the producer, its concrete values, and later checks. A permissive helper is insufficient to prove a false pass. " +
+                    "If the proposed failure requires replacing a correctly typed producer with one that fabricates or omits measurements, and no supported path or requirement supplies such input, it is advisory. If the current producer can actually emit the bad value or the runner passes a supported wrong result, keep the blocker.";
             }
             input[0] = new(ChatRole.System, input[0].Text + " " + guidance);
         }
