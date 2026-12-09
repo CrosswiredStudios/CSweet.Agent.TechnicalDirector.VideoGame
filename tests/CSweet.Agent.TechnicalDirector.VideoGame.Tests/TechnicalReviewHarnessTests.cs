@@ -177,7 +177,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 Assert.Contains("individual assertion results and published criterion records separately", messages[0].GetProperty("text").GetString());
                 var offsets = prompt.GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("offset").GetInt32()).ToArray();
                 reply = new { summary = "Restrict keyboard scope and correct the unmeasured check.",
-                    resolutions = new[] { new { resolved = true, reason = "The caller checks both velocity components.", evidenceOffsets = offsets } },
+                    resolutions = new[] { new { disposition = "resolved", reason = "The caller checks both velocity components.", evidenceOffsets = offsets } },
                     additionalFindings = new[] {
                         new { path, problem = "Body Enter launches.", evidence = "Unconditional window listener.", correction = "Check the event target." }},
                     criteria = new[] { new { satisfied = false, evidence = "Keyboard scope and measurement are incorrect.", evidenceOffsets = offsets } } };
@@ -622,14 +622,14 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 Assert.Equal("consumer.js", Assert.Single(findings).GetProperty("finding").GetProperty("path").GetString());
                 var evidenceOffsets = pages.Select(p => p.GetProperty("offset").GetInt32()).ToArray();
                 return new { summary = "The guard is present at the emitter.", additionalFindings = Array.Empty<object>(),
-                    resolutions = new[] { new { resolved = true, reason = "The emitter owns the guard. The consumer receives the resulting event.", evidenceOffsets } },
+                    resolutions = new[] { new { disposition = "resolved", reason = "The emitter owns the guard. The consumer receives the resulting event.", evidenceOffsets } },
                     criteria = new[] { new { satisfied = true, evidence = "The emitter enforces running state before sending to the consumer.", evidenceOffsets } } };
             }
             var stillFaulty = findings.Any(f => f.GetProperty("evidenceOffsets").GetArrayLength() > 0);
             var first = prompt.GetProperty("pages")[0];
             var offset = first.TryGetProperty("offset", out var sectionOffset) ? sectionOffset.GetInt32() : first.GetProperty("evidenceOffsets")[0].GetInt32();
             return new { summary = "Candidate reviewed.", additionalFindings = Array.Empty<object>(),
-                resolutions = findings.Select(f => new { resolved = !stillFaulty, reason = stillFaulty ? "The cited code emits the event while suspended." : "The current audio.js guard checks running before emitting.",
+                resolutions = findings.Select(f => new { disposition = stillFaulty ? "unresolved" : "resolved", reason = stillFaulty ? "The cited code emits the event while suspended." : "The current audio.js guard checks running before emitting.",
                     evidenceOffsets = stillFaulty ? f.GetProperty("evidenceOffsets").EnumerateArray().Select(o => o.GetInt32()).ToArray() : [offset] }),
                 criteria = new[] { new { satisfied = receipt && !stillFaulty,
                     blockingFindingNumbers = stillFaulty && receipt ? new[] { 1 } : Array.Empty<int>(),

@@ -1,0 +1,113 @@
+{
+    "summary": "The most important remaining change is to bind server startup to the spawned preview/dev process, or fail on pinned-port occupation, so a stale pinned-port listener cannot make page checks pass; demonstrate it by occupying 4173 or 5173 and observing verify:scaffold non-zero. I verified the earlier self-test negative-control correction.",
+    "approved": false,
+    "criteria": [
+        {
+            "evidence": "Candidate scaffold obligations are evidenced: index.html adds a fixed full-screen #glcanvas with dark #04060c styling; src/main.ts requests WebGL2 with preserveDrawingBuffer, clears to a dark color, and reports webgl2, canvas, viewportCovered, centre pixel, and frameCount; strict tsconfig is added; package.json adds dev/build/preview/verify:scaffold and exact vite 8.4.2/typescript 5.9.3; package-lock.json root and direct entries record those exact versions; vite.config.ts pins dev and preview to 127.0.0.1. The committed scaffold record reports npm ci restore, build, and Chromium preview/dev page checks with one canvas, webgl2 true, dark centre pixel, viewportCovered, and no page errors. Target-branch merge and independent QA remain downstream.",
+            "satisfied": true,
+            "criterionText": "The repository contains a clean Vite vanilla TypeScript application scaffold with a WebGL2 canvas, index.html, src/main.ts, tsconfig.json, package.json, and a committed package-lock.json generated or validated from exact compatible Vite and TypeScript dependency choices within the accepted WebGL2 2D browser engine stack; npm ci restores the lockfile, npm run dev launches the application in Chromium desktop, npm run build succeeds, and npm run preview loads the page in Chromium desktop.",
+            "evidenceOffsets": [
+                54,
+                427,
+                1792,
+                25760,
+                29883,
+                74936,
+                79677,
+                85913,
+                86632
+            ],
+            "blockingFindingIds": [
+            ]
+        },
+        {
+            "evidence": "The same candidate file set initializes a clean framework-free Vite TypeScript application: new index.html, src/main.ts, tsconfig.json, package.json, package-lock.json, and vite.config.ts are visible; package.json scripts implement npm ci-compatible scripts, dev, build, and preview; package-lock pins vite 8.4.2 and typescript 5.9.3; main.ts establishes a WebGL2 full-screen dark canvas; and the committed scaffold record reports dependency restore, build, and Chromium preview/dev page checks including webgl2, canvasCount 1, dark centre pixel, viewport coverage, and zero page errors. This certifies candidate obligations only; target-branch integration and final independent browser QA remain downstream.",
+            "satisfied": true,
+            "criterionText": "Initialize a clean Vite vanilla TypeScript application with WebGL2 canvas, index.html, src/main.ts, tsconfig.json, package.json, and package-lock.json; npm ci restores, npm run dev launches Chromium desktop, npm run build succeeds, and npm run preview loads the page.",
+            "evidenceOffsets": [
+                427,
+                1792,
+                25760,
+                29883,
+                74936,
+                79677,
+                85913,
+                86632
+            ],
+            "blockingFindingIds": [
+            ]
+        },
+        {
+            "evidence": "The candidate implements required-file, npm ci, build, preview, Chromium observation, temp capture, and self-test hooks, and a passing capture is recorded, but the gate does not establish pass-only behavior. The current startServer can accept a stale fixed-port listener because it returns on any 200 fetch from a fixed URL without binding the response to the spawned preview/dev process; therefore Chromium full-screen dark WebGL2 page checks can pass without the current workspace tree being served. The current workspace-record path also mishandles an existing falsy JSON record, treats it as absent, and reports an authorized rewrite. These unresolved gate defects directly block this criterion. The earlier self-test false-pass concern is resolved and is not linked here.",
+            "satisfied": false,
+            "criterionText": "Run `npm ci`, `npm run build`, and `npm run verify:scaffold`; `verify:scaffold` loads `npm run preview` in Chromium desktop, writes `spike-scaffold-check.json`, and passes only when index.html, src/main.ts, tsconfig.json, package.json and package-lock.json are present, npm ci restores the selected compatible Vite/TypeScript lockfile, npm run build succeeds, and Chromium reaches the full-screen dark WebGL2 page.",
+            "evidenceOffsets": [
+                31474,
+                55443,
+                74936
+            ],
+            "blockingFindingIds": [
+                "a07291489370e48d8d56e3ab",
+                "12ac11e4f333f334591c5c69"
+            ]
+        },
+        {
+            "evidence": "Candidate clean-checkout and dependency obligations are evidenced: package-lock.json is not ignored; package-lock adds the selected exact Vite and TypeScript entries; package.json uses the same exact versions; the scaffold record reports npm ci exit 0 with pinned and installed Vite 8.4.2 and TypeScript 5.9.3. The delivered browser entry point is present in src/main.ts and loaded by index.html, and the candidate record includes Chromium page checks for the delivered page. Actual clean-checkout execution on the target branch and independent acceptance remain downstream. The unresolved verify:scaffold gate defects are graded under criterion 3 and are not treated as missing lockfile, dependency-restore, or entry-point artifacts here.",
+            "satisfied": true,
+            "criterionText": "From a clean checkout, launch the entry point delivered by this ticket and verify its stated acceptance checks. Commit package-lock.json and verify a clean dependency restore.",
+            "evidenceOffsets": [
+                54,
+                427,
+                1792,
+                25760,
+                29883,
+                74936,
+                79677
+            ],
+            "blockingFindingIds": [
+            ]
+        }
+    ],
+    "findings": [
+        "scripts/verify-scaffold.mjs: startServer can accept a stale server instead of the current npm run preview or npm run dev process, allowing Chromium page checks to pass without the current workspace tree being served. Evidence: startServer spawns npm run server.script detached, then polls a fixed URL such as `http://127.0.0.1:${server.port}/` and returns `{ child, url, status, log }` as soon as fetch returns status 200. It only checks `child.exitCode !== null` before the fetch; it does not preflight the port, parse the server URL from the spawned child, bind to an ephemeral port, or verify that the response came from the spawned process. Correction: Start the server on an ephemeral or preflighted free port and use the URL emitted by that child, or inject a unique per-run token/header into the served page and require startServer to observe that token before returning. Alternatively, fail if the port is already occupied before spawning the server. Affected acceptance criteria: 3.",
+        "scripts/verify-scaffold.mjs: An existing but invalid workspace record that parses to null or another falsy JSON value is treated as absent, overwritten during final verification, and then reported as an authorized rewrite. Evidence: In applyWorkspaceRecord, raw is read from workspaceRecordPath, workspaceRecordDigest is computed, and existing = JSON.parse(raw.toString('utf8')). If the file contains valid JSON null, no error is recorded. Later code uses if (!existing) { await fs.writeFile(workspaceRecordPath, JSON.stringify(report, null, 2)); recordWritePerformed = true; addPass('workspace record spike-scaffold-check.json was absent, so this run created it'); }. assertWorkspaceRecordUnchanged then sees recordWritePerformed and sets readOnlyGuarantee = 'rewritten-only-by-authorized-branch'. Correction: Treat only ENOENT as absence. Once readFile succeeds, require the parsed value to be a non-null object (or otherwise add an explicit invalid-record failure) and do not write spike-scaffold-check.json unless --record was explicitly authorized. Do not let !existing conflate JSON null/false/0 with a missing file. Affected acceptance criteria: 3."
+    ],
+    "pageCount": 8,
+    "resolutions": [
+        {
+            "reason": "The current startServer description still spawns the server on a fixed port and returns on any 200 fetch without ephemeral binding, a per-run token, a preflight, or a check that the response came from the spawned child. strictPort true may make a competing Vite process fail, but it does not prove that the accepted 200 response was produced by that process.",
+            "findingId": "a07291489370e48d8d56e3ab",
+            "disposition": "unresolved",
+            "evidenceOffsets": [
+                31474,
+                86632
+            ]
+        },
+        {
+            "reason": "The current workspace-record path still treats a parsed falsy value as absence and enters the created-because-absent branch, setting recordWritePerformed and reporting an authorized rewrite. No contrary invalid-record guard or ENOENT-only absence handling is visible in the reviewed source.",
+            "findingId": "12ac11e4f333f334591c5c69",
+            "disposition": "unresolved",
+            "evidenceOffsets": [
+                55443
+            ]
+        },
+        {
+            "reason": "The current R1.1 self-test direction judges each control against its own expected assertion through judgeSelfTestControl, uses empty pageErrors for page fixtures so simulated exceptions cannot substitute, and names unsatisfied controls under sabotage. The bound sabotage negative control exits non-zero and names the specific prohibited state accepted by the required-files check, contradicting the earlier acceptance based on any non-zero failure count.",
+            "findingId": "47eb09ef59ca5d79d2664036",
+            "disposition": "resolved",
+            "evidenceOffsets": [
+                55443
+            ]
+        }
+    ],
+    "sectionCount": 13,
+    "reusedVerdict": false,
+    "openFindingIds": [
+        "a07291489370e48d8d56e3ab",
+        "12ac11e4f333f334591c5c69"
+    ],
+    "reusedSections": 11,
+    "sourceCommitSha": "fe0443f0149c17faec0c762634489aba3e3bc2d3",
+    "targetCommitSha": "b6070709e1e05488d051493fba429bee51c6cf15",
+    "coveredCharacters": 87437
+}

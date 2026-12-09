@@ -6,7 +6,7 @@
     <None Update="Fixtures/shardfall-windows-feasibility.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/first-submission-restated-tickets.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/neon-flash-next-inline-briefs.json" CopyToOutputDirectory="PreserveNewest" />
-    <PackageReference Include="CSweet.Agent.Testing" Version="5.52.1" Condition="'$(UseLocalCSweetAgentSdk)' != 'true'" />
+    <PackageReference Include="CSweet.Agent.Testing" Version="5.52.2" Condition="'$(UseLocalCSweetAgentSdk)' != 'true'" />
     <ProjectReference Include="$(CSweetAgentSdkRepositoryRoot)/src/CSweet.Agent.Testing/CSweet.Agent.Testing.csproj" Condition="'$(UseLocalCSweetAgentSdk)' == 'true'" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -18,6 +18,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <None Update="Fixtures/technical-review-consumer-finding.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/neon-scaffold-r2-rejection.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-break-pin-index.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/prism-breaker-story-1-routing.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/returned-ticket-later-input.json" CopyToOutputDirectory="PreserveNewest" />

@@ -12,7 +12,7 @@ internal sealed class ReviewTestSources
     internal CriterionReportEvidence Reports { get; } = new();
 
     internal static bool IsTest(string path) => Regex.IsMatch(path,
-        @"(?:^|/)(?:tests?|__tests__|specs?)/|(?:^|[/._-])(?:test|spec)[._-]|[._-]scenarios?\.|(?:Tests?|Specs?)\.[^/]+$",
+        @"(?:^|/)(?:tests?|__tests__|specs?)/|(?:^|[/._-])(?:test|spec)[._-]|(?:^|/)scripts/(?:verify|check)(?:[-_.])|[._-]scenarios?\.|(?:Tests?|Specs?)\.[^/]+$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal void Observe(JsonElement data)

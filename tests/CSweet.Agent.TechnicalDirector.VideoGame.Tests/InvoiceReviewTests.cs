@@ -49,7 +49,7 @@ public sealed partial class TechnicalReviewHarnessTests
                     l.GetProperty("text").GetString() == "  return records.length;");
                 Assert.DoesNotContain("return all.length;",lines.GetRawText());
                 checkedSource=true;
-                reply=new {summary="Current code slices from start.",additionalFindings=Array.Empty<object>(),resolutions=new[]{new {resolved=true,reason="Current line 16 slices from start.",evidenceOffsets=new[]{0}}},
+                reply=new {summary="Current code slices from start.",additionalFindings=Array.Empty<object>(),resolutions=new[]{new {disposition="resolved",reason="Current line 16 slices from start.",evidenceOffsets=new[]{0}}},
                     criteria=new[]{new{satisfied=true,evidence="The source slices at start.",evidenceOffsets=new[]{0},blockingFindingNumbers=Array.Empty<int>()}}};
             }
             return Task.FromResult(JsonSerializer.SerializeToElement(new {role="assistant",text=JsonSerializer.Serialize(reply)}));
