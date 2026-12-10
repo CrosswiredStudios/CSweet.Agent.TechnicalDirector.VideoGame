@@ -214,13 +214,13 @@ public sealed partial class SpecialistAgent
         if (progressivePlanning)
         {
             var scope = progressive.Deserialize<ProgressivePlanningRequest>(PlanningJson)!;
-            if (artifact.Payload.TryGetProperty("documentReferences", out var references))
+            // Gabriel attaches his review in its own field; documentReferences keeps listing the approved sources.
+            if (artifact.Payload.TryGetProperty("storyReview", out var reviewPin) && reviewPin.ValueKind == JsonValueKind.Object)
             {
                 if (scope.Phase != "Story" || sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
-                    board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId ||
-                    references.ValueKind != JsonValueKind.Array || references.GetArrayLength() != 1)
-                    return AgentCoordinationTurnResult.Blocked("Story review requires a single pinned document from the current board manager.");
-                var pin = references[0].Deserialize<CollaborationDocumentReference>(PlanningJson)!;
+                    board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId)
+                    return AgentCoordinationTurnResult.Blocked("A Story review must come from the current board manager with a Story request.");
+                var pin = reviewPin.Deserialize<CollaborationDocumentReference>(PlanningJson)!;
                 var document = await context.Platform.Artifacts.GetAsync(pin.DocumentId, cancellationToken);
                 var storyReview = ReadReviewBody<StoryReviewDocument>(document, pin, cycle, ReviewType);
                 if (storyReview.PlanningFingerprint != cycle.PlanningFingerprint || storyReview.BoardId != cycle.BoardId || storyReview.StoryKey != scope.StoryKey ||
