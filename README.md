@@ -1,6 +1,6 @@
-# Technical Director 6.15.39
+# Technical Director 6.15.40
 
-Victor retries interrupted review requests, reuses completed file reviews and evaluates whether scenario assertions detect the wrong behavior. [Release notes](releases/6.15.39.md)
+Victor reads the Story review Gabriel attaches as a pinned handoff document before refining the increment. [Release notes](releases/6.15.40.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 

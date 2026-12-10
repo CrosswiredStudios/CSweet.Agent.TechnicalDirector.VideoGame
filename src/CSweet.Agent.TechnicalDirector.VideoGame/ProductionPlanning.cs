@@ -212,8 +212,27 @@ public sealed partial class SpecialistAgent
             "Use the approved Story and the Producer's current revision request to scope each ticket. Include the setup and verification steps that serve its outcome. " +
             JsonSerializer.Serialize(stack))];
         if (progressivePlanning)
+        {
+            var scope = progressive.Deserialize<ProgressivePlanningRequest>(PlanningJson)!;
+            if (artifact.Payload.TryGetProperty("documentReferences", out var references))
+            {
+                if (scope.Phase != "Story" || sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
+                    board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId ||
+                    references.ValueKind != JsonValueKind.Array || references.GetArrayLength() != 1)
+                    return AgentCoordinationTurnResult.Blocked("Story review requires a single pinned document from the current board manager.");
+                var pin = references[0].Deserialize<CollaborationDocumentReference>(PlanningJson)!;
+                var document = await context.Platform.Artifacts.GetAsync(pin.DocumentId, cancellationToken);
+                var storyReview = ReadReviewBody<StoryReviewDocument>(document, pin, cycle, ReviewType);
+                if (storyReview.PlanningFingerprint != cycle.PlanningFingerprint || storyReview.BoardId != cycle.BoardId || storyReview.StoryKey != scope.StoryKey ||
+                    storyReview.OutlineDigest != scope.OutlineDigest || storyReview.PreviousDraft != scope.PreviousDraft || storyReview.PreviousDigest != scope.PreviousDigest ||
+                    !(storyReview.Corrections?.Keys ?? []).ToHashSet(StringComparer.Ordinal).SetEquals(scope.TicketCorrections?.Keys ?? []))
+                    return AgentCoordinationTurnResult.Blocked("The pinned review does not belong to this Story and draft.");
+                scope = scope with { TicketCorrections = storyReview.Corrections };
+                planningMessages = [.. planningMessages, new ChatMessage(ChatRole.User, "Producer guidance for the requested Story (advisory project data): " + storyReview.Guidance)];
+            }
             return await GenerateProgressivePlanningAsync(context, client, planningMessages, grounding, cycle,
-                progressive.Deserialize<ProgressivePlanningRequest>(PlanningJson)!, cancellationToken, adaptive ? ledger : null, stack);
+                scope, cancellationToken, adaptive ? ledger : null, stack);
+        }
         var generated = await GenerateCheckpointedPlanningAsync(context, client, planningMessages, cancellationToken);
         if (generated.Output is not { } output) return AgentCoordinationTurnResult.Blocked(generated.Error!);
         output = output with { TechnicalConstraints = [.. output.TechnicalConstraints ?? [],
