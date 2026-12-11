@@ -214,22 +214,25 @@ public sealed partial class SpecialistAgent
         if (progressivePlanning)
         {
             var scope = progressive.Deserialize<ProgressivePlanningRequest>(PlanningJson)!;
-            // Gabriel attaches his review in its own field; documentReferences keeps listing the approved sources.
-            if (artifact.Payload.TryGetProperty("storyReview", out var reviewPin) && reviewPin.ValueKind == JsonValueKind.Object)
+            try
             {
-                if (scope.Phase != "Story" || sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
-                    board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId)
-                    return AgentCoordinationTurnResult.Blocked("A Story review must come from the current board manager with a Story request.");
-                var pin = reviewPin.Deserialize<CollaborationDocumentReference>(PlanningJson)!;
-                var document = await context.Platform.Artifacts.GetAsync(pin.DocumentId, cancellationToken);
-                var storyReview = ReadReviewBody<StoryReviewDocument>(document, pin, cycle, ReviewType);
-                if (storyReview.PlanningFingerprint != cycle.PlanningFingerprint || storyReview.BoardId != cycle.BoardId || storyReview.StoryKey != scope.StoryKey ||
-                    storyReview.OutlineDigest != scope.OutlineDigest || storyReview.PreviousDraft != scope.PreviousDraft || storyReview.PreviousDigest != scope.PreviousDigest ||
-                    !(storyReview.Corrections?.Keys ?? []).ToHashSet(StringComparer.Ordinal).SetEquals(scope.TicketCorrections?.Keys ?? []))
-                    return AgentCoordinationTurnResult.Blocked("The pinned review does not belong to this Story and draft.");
-                scope = scope with { TicketCorrections = storyReview.Corrections };
-                planningMessages = [.. planningMessages, new ChatMessage(ChatRole.User, "Producer guidance for the requested Story (advisory project data): " + storyReview.Guidance)];
+                if (PlanningStoryReviewPin(artifact.Payload, scope.Phase, members) is { } pin)
+                {
+                    if (scope.Phase != "Story" || sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
+                        board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId)
+                        return AgentCoordinationTurnResult.Blocked("The Producer who manages this board needs to send the review with the Story request.");
+                    var reviewDocument = await context.Platform.Artifacts.GetAsync(pin.DocumentId, cancellationToken);
+                    var storyReview = ReadReviewBody<StoryReviewDocument>(reviewDocument, pin, cycle, ReviewType);
+                    if (storyReview.PlanningFingerprint != cycle.PlanningFingerprint || storyReview.BoardId != cycle.BoardId || storyReview.StoryKey != scope.StoryKey ||
+                        storyReview.OutlineDigest != scope.OutlineDigest || storyReview.PreviousDraft != scope.PreviousDraft || storyReview.PreviousDigest != scope.PreviousDigest ||
+                        !(storyReview.Corrections?.Keys ?? []).ToHashSet(StringComparer.Ordinal).SetEquals(scope.TicketCorrections?.Keys ?? []))
+                        return AgentCoordinationTurnResult.Blocked("The Producer needs to attach the review for the current Story draft.");
+                    scope = scope with { TicketCorrections = storyReview.Corrections };
+                    planningMessages = [.. planningMessages, new ChatMessage(ChatRole.User, "Producer guidance for the requested Story (advisory project data): " + storyReview.Guidance)];
+                }
             }
+            catch (Exception error) when (error is JsonException or InvalidOperationException)
+            { return AgentCoordinationTurnResult.Blocked("The Producer needs to resend the Story review for this draft. " + error.Message); }
             return await GenerateProgressivePlanningAsync(context, client, planningMessages, grounding, cycle,
                 scope, cancellationToken, adaptive ? ledger : null, stack);
         }

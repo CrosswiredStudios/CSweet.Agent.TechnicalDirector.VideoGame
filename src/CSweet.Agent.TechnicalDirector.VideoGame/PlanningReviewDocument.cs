@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CSweet.Agent.SDK;
 using CSweet.Agent.SDK.VideoGame.Contracts;
+using CSweet.WorkManagement.Contracts;
 
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
@@ -12,6 +13,28 @@ public sealed partial class SpecialistAgent
     private const string ReviewType = "video-game.story-review.handoff.v1";
     private sealed record StoryReviewDocument(string PlanningFingerprint, Guid BoardId, string StoryKey, string OutlineDigest,
         Guid? PreviousDraft, string? PreviousDigest, string Guidance, IReadOnlyDictionary<string,string>? Corrections);
+
+    private static CollaborationDocumentReference? PlanningStoryReviewPin(JsonElement payload, string phase,
+        IReadOnlyList<ArtifactPackageMemberDigest> approvedSources)
+    {
+        if (payload.TryGetProperty("storyReview", out var review))
+            return ReadReviewPin(review);
+        // An older Producer replaced the source list with the sole review reference for a Story revision.
+        // Approved sources remain ordinary reference documents in every phase.
+        if (phase != "Story" || !payload.TryGetProperty("documentReferences", out var references) ||
+            references.ValueKind != JsonValueKind.Array || references.GetArrayLength() != 1)
+            return null;
+        var candidate = ReadReviewPin(references[0]);
+        return approvedSources.Any(source => source.ArtifactId == candidate.DocumentId) ? null : candidate;
+    }
+
+    private static CollaborationDocumentReference ReadReviewPin(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object || value.Deserialize<CollaborationDocumentReference>(PlanningJson) is not { } pin ||
+            pin.DocumentId == Guid.Empty || pin.RevisionId == Guid.Empty || string.IsNullOrWhiteSpace(pin.ContentSha256))
+            throw new InvalidOperationException("The review reference is missing its document, revision, or fingerprint.");
+        return pin;
+    }
     private static T ReadReviewBody<T>(ArtifactDocument document, CollaborationDocumentReference pin, GameProductionPlanningCycleV1 cycle,
         string type)
     {
