@@ -1,6 +1,6 @@
-# Technical Director 6.15.40
+# Technical Director 6.15.41
 
-Victor verifies the pinned Story review before applying its guidance to the requested increment. [Release notes](releases/6.15.40.md)
+Victor verifies the pinned Story review before applying its guidance to the requested increment. [Release notes](releases/6.15.41.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 
