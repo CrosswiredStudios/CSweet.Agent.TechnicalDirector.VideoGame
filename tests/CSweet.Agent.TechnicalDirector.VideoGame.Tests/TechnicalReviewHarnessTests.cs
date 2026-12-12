@@ -71,8 +71,8 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         Assert.Equal("rejected", outcome.OutcomeCode);
         Assert.Contains("suspended", string.Join(" ", outcome.Diagnostics));
         Assert.Equal(reuse, fixture.FileCalls < outcome.Output.GetProperty("sectionCount").GetInt32());
-        Assert.True(fixture.LowEffortRecordCalls > 0);
-        Assert.Equal(0, fixture.LowEffortOtherCalls);
+        Assert.True(fixture.HighEffortRecordCalls > 0);
+        Assert.Equal(0, fixture.HighEffortOtherCalls);
         Assert.Equal(1, fixture.Decisions);
     }
 
@@ -422,7 +422,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         public string Change { get; set; } = "";
         public string Source { get; private set; } = "";
         public int FileCalls, SummaryCalls, Decisions, TransportReads, PromptCharacters, Peak;
-        public int LowEffortRecordCalls, LowEffortOtherCalls;
+        public int HighEffortRecordCalls, HighEffortOtherCalls;
         public int DecisionFailures, FailedCalls;
         public int CapturePayloadSeen;
         public bool SawCaptureReferenceInSourceRead;
@@ -478,11 +478,11 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     throw new HttpRequestException("Temporary provider failure", null, System.Net.HttpStatusCode.ServiceUnavailable);
                 }
                 if (r.TryGetProperty("reasoningEffort", out var effort) &&
-                    effort.Deserialize<Microsoft.Extensions.AI.ReasoningEffort?>() == Microsoft.Extensions.AI.ReasoningEffort.Low)
+                    effort.Deserialize<Microsoft.Extensions.AI.ReasoningEffort?>() == Microsoft.Extensions.AI.ReasoningEffort.High)
                 {
                     if (prompt.TryGetProperty("page", out var lowPage) && lowPage.GetProperty("file").GetString()!.StartsWith("a/docs/qa/", StringComparison.Ordinal))
-                        LowEffortRecordCalls++;
-                    else LowEffortOtherCalls++;
+                        HighEffortRecordCalls++;
+                    else HighEffortOtherCalls++;
                 }
                 if (prompt.TryGetProperty("page", out var page))
                 {

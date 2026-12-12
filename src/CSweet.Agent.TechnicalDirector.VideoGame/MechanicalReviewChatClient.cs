@@ -129,7 +129,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 if (options.Reasoning?.Effort is null)
                 {
                     options = options.Clone();
-                    options.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low, Output = options.Reasoning?.Output };
+                    options.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High, Output = options.Reasoning?.Output };
                 }
                 guidance = "Extract what this QA record actually measured, including failed or unmeasured cases. Keep the finding and its evidence concise.";
             }

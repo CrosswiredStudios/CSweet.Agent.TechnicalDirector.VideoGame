@@ -1,6 +1,6 @@
-# Technical Director 6.15.44
+# Technical Director 6.15.45
 
-Victor plans from the approved sources and reads Gabriel's review when refining a specific Story. [Release notes](releases/6.15.44.md)
+Victor requests High reasoning effort for candidate evidence and QA record extraction. [Release notes](releases/6.15.45.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 

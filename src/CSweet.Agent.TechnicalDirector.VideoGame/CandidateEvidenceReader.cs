@@ -46,7 +46,7 @@ internal sealed class CandidateEvidenceReader
     internal async Task<List<object>> SelectAsync(IChatClient client, JsonElement decision, CancellationToken ct)
     {
         var tool = Tool();
-        var options = new ChatOptions { Tools = [tool], Reasoning = new() { Effort = ReasoningEffort.Low } };
+        var options = new ChatOptions { Tools = [tool], Reasoning = new() { Effort = ReasoningEffort.High } };
         var requests = new HashSet<(string Path, string Literal, int Start)>();
         var evidence = new List<object>();
         List<ChatMessage> messages = [
