@@ -316,11 +316,36 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         var outcome = await fixture.RunAsync();
         Assert.Equal(expected, outcome.OutcomeCode);
         Assert.Equal(12, fixture.FileCalls);
-        Assert.True(fixture.SummaryCalls > 1);
+        Assert.InRange(fixture.SummaryCalls, 2, 13);
         Assert.Equal(1, fixture.Decisions);
+        var replay = await fixture.RunAsync();
+        Assert.Equal(expected, replay.OutcomeCode);
+        Assert.Equal(0, fixture.FileCalls + fixture.SummaryCalls + fixture.Decisions);
         Assert.Equal(226533, outcome.Output.GetProperty("coveredCharacters").GetInt32());
         Assert.Equal(corrected, outcome.Output.GetProperty("criteria")[0].GetProperty("satisfied").GetBoolean());
         if (!corrected) Assert.Contains("suspended", string.Join(" ", outcome.Diagnostics));
+    }
+
+    [LocalReviewFact, Trait("Category", "LocalInference")]
+    public async Task Prism_compaction_keeps_the_unresolved_emitter_defect_with_live_synthesis()
+    {
+        using var model = new LocalReviewModel();
+        var fixture = new ReviewFixture(8, 120000, (request, ct) =>
+        {
+            var input = JsonSerializer.Deserialize<JsonElement>(request.GetProperty("messages")[1].GetProperty("text").GetString()!);
+            if (!input.TryGetProperty("page", out var page)) return model.ReplyAsync(request, ct);
+            var emitter = page.GetProperty("text").GetString()!.Contains("emit('ready'");
+            var response = new { summary = emitter ? "audio.js emits ready even while suspended." : "Unrelated module.",
+                observations = new[] { new string('x', 13000) }, questions = Array.Empty<string>(),
+                blockingFindings = emitter ? new[] { new { path = "audio.js", problem = "Ready while suspended",
+                    evidence = "emit('ready') has no running-state guard", correction = "Check ctx.state before emitting" } } : [] };
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(response), role = "assistant" }));
+        });
+        var outcome = await fixture.RunAsync();
+        output.WriteLine($"{outcome.OutcomeCode} {outcome.Summary} ({model.Calls} live calls)");
+        Assert.True(fixture.SummaryCalls > 1);
+        Assert.Equal("rejected", outcome.OutcomeCode);
+        Assert.Contains(outcome.Diagnostics, d => d.Contains("audio.js"));
     }
 
     [LocalReviewFact]
@@ -587,8 +612,10 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         {
             if (prompt.TryGetProperty("notes", out var notes))
             {
-                var offsets = notes.EnumerateArray().SelectMany(n => n.GetProperty("evidenceOffsets").EnumerateArray().Select(o => o.GetInt32()));
-                return new { points = new[] { new { evidence = "Condensed section observations.", evidenceOffsets = offsets.ToArray() } } };
+                Assert.NotEmpty(notes.EnumerateArray());
+                if (Change == "verbose-notes" && SummaryCalls == 1)
+                    return new { evidence = new string('v', 1501) };
+                return new { evidence = "Condensed section observations." };
             }
             if (prompt.TryGetProperty("page", out var page))
             {

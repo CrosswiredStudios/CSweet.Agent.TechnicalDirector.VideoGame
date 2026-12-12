@@ -1,6 +1,6 @@
-# Technical Director 6.15.42
+# Technical Director 6.15.43
 
-Victor plans from the approved sources and reads Gabriel's review when refining a specific Story. [Release notes](releases/6.15.42.md)
+Victor plans from the approved sources and reads Gabriel's review when refining a specific Story. [Release notes](releases/6.15.43.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 
