@@ -482,7 +482,11 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     if (page.GetProperty("offset").GetInt32() == 0 && page.GetProperty("file").GetString() != "(patch)")
                         Assert.Single(page.GetProperty("text").GetString()!.Split("diff --git ").Skip(1));
                 }
-                else if (prompt.TryGetProperty("notes", out _)) SummaryCalls++;
+                else if (prompt.TryGetProperty("notes", out _))
+                {
+                    SummaryCalls++;
+                    if (Change == "verbose-notes") Assert.Equal(2, messages.Length);
+                }
                 else if (!prompt.TryGetProperty("candidateSourceIndex", out _)) Decisions++;
                 if (inference is not null) return await inference(r, ct);
                 if (Change == "shared-capture-finding" && prompt.TryGetProperty("candidateSourceIndex", out _))
@@ -639,6 +643,13 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     blockingFindings = faulty ? new[] { new { path = "audio.js", problem = "Ready while suspended",
                         evidence = "emit('ready') has no running-state guard", correction = "Check ctx.state before emitting" } } : [],
                     observations = Array.Empty<string>(), questions = Array.Empty<string>() };
+            }
+            if (Change == "verbose-notes")
+            {
+                var pages = prompt.GetProperty("pages");
+                Assert.Equal(new string('v', 1501), pages[0].GetProperty("evidence").GetString());
+                Assert.Equal(12, pages.EnumerateArray().SelectMany(p => p.GetProperty("evidenceOffsets").EnumerateArray())
+                    .Select(o => o.GetInt32()).Distinct().Count());
             }
             var findings = prompt.GetProperty("findings").EnumerateArray().ToArray();
             var receipt = prompt.GetProperty("reference").GetProperty("implementationEvidence").GetArrayLength() > 0;
