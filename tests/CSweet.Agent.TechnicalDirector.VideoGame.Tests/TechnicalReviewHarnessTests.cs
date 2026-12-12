@@ -348,6 +348,22 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         Assert.Contains(outcome.Diagnostics, d => d.Contains("audio.js"));
     }
 
+    // The review prompt preserves the Git header. A model can legitimately
+    // cite the supplied pair of paths or the candidate path alone.
+    private static bool CitesFile(string diagnostic, string path) =>
+        diagnostic.StartsWith($"{path}:", StringComparison.OrdinalIgnoreCase) ||
+        diagnostic.StartsWith($"b/{path}:", StringComparison.OrdinalIgnoreCase) ||
+        diagnostic.StartsWith($"a/{path} b/{path}:", StringComparison.OrdinalIgnoreCase);
+
+    [Theory]
+    [InlineData("audio.js: Ready while suspended", true)]
+    [InlineData("b/audio.js: Ready while suspended", true)]
+    [InlineData("a/audio.js b/audio.js: Ready while suspended", true)]
+    [InlineData("a/consumer.js b/consumer.js: See audio.js", false)]
+    [InlineData("a/audio.js b/consumer.js: See audio.js", false)]
+    public void ReviewCitationIdentifiesTheExactFile(string diagnostic, bool expected) =>
+        Assert.Equal(expected, CitesFile(diagnostic, "audio.js"));
+
     [LocalReviewFact]
     [Trait("Category", "LocalInference")]
     public async Task LocalModelReviewsSuspendedAndRunningAudio()
@@ -357,10 +373,10 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         var broken = await fixture.RunAsync();
         output.WriteLine($"Defect: {broken.OutcomeCode}. {broken.Summary} {string.Join(" ", broken.Diagnostics)}");
         Assert.Equal("rejected", broken.OutcomeCode);
-        var defect = Assert.Single(broken.Diagnostics, d => d.StartsWith("audio.js:", StringComparison.OrdinalIgnoreCase));
+        var defect = Assert.Single(broken.Diagnostics, d => CitesFile(d, "audio.js"));
         Assert.Contains("ready", defect, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("running", defect, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(broken.Diagnostics, d => d.StartsWith("consumer.js:", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(broken.Diagnostics, d => CitesFile(d, "consumer.js"));
         output.WriteLine($"Provider reported {model.InputTokens:N0} input and {model.OutputTokens:N0} output tokens over {model.Calls} calls.");
         model.ResetUsage();
         fixture.Publish(fixedAudio: true);
