@@ -182,6 +182,7 @@ public sealed partial class ProgressivePlanningTests
             i == 0 ? [0] : [], i == 0 ? [] : t.AcceptanceCriteria, t.BrowserVerification!, [], i == 0 ? [] : [0], [])).ToArray(), 0);
         client.Responses.Enqueue(JsonSerializer.Serialize(drafts, Web));
         client.Responses.Enqueue(JsonSerializer.Serialize(new { groups = drafts.Tasks.Select(_ => Array.Empty<object>()) }, Web));
+        client.Responses.Enqueue(JsonSerializer.Serialize(new { routes = Array.Empty<object>(), checkOwners = Array.Empty<int>() }, Web));
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.PlanningDescriptionPage(detail.Items.Select((t, i) =>
             new SpecialistAgent.PlanningDescription($"{key}.task-{i + 1}", t.Description)).ToArray()), Web));
         var request = new SpecialistAgent.ProgressivePlanningRequest("Story", directions, outlineEvidence.GetProperty("scopeKey").GetString(),

@@ -160,14 +160,15 @@ public sealed partial class SpecialistAgent
                 var response = await ReadPlanningPageAsync<PlanningDescriptionPage>(generate, briefMessages,
                     "implementation briefs " + string.Join(", ", keys),
                     "Return ONLY {\"items\":[{\"proposalKey\":\"...\",\"description\":\"...\"}]} for exactly these tasks. " +
-                    "Do not return or change the scope index, titles, roles, criteria, parents or dependencies. " +
+                    "Do not return or change the scope index, titles, roles, criteria, parents or dependencies. Specify the output and name the actual inputs for implementation and verification. Cite each consumed sibling by its exact proposalKey. Only assume outputs reachable through declared dependencies. " +
+                    "Use suppliedOutput and the producer's own acceptance criteria to check each assumed interface. Never assume a prerequisite implements behavior it explicitly excludes. State who emits and who consumes each shared signal. " +
                     "Engineering descriptions must include Outcome, Context, Pseudocode, Assumptions, Verification. " +
                     "Use one or two concise sentences per section. Implement only the named outcome. Exercise other tickets’ existing outputs as inputs for compound acceptance checks. Do not implement siblings, placeholder versions of siblings, or future features. " +
                     "Other roles need actionable role-appropriate instructions. Preserve all criteria and role boundaries. " +
                     "Scope the verification to this ticket's observable output. When the deliverable is a note or decision, its owner creates and records it using the evidence supplied by its dependencies. A verification step can then read that record. " +
                     "Other tickets in these Stories (ownership boundaries, not additional requirements): " + JsonSerializer.Serialize(siblings, PlanningJson) + "\n" +
                     "Direct prerequisite and parent ledger: " + JsonSerializer.Serialize(outline.DeliveryItems.Where(x => page.Any(t => t.DependencyProposalKeys.Contains(x.ProposalKey) || t.ParentProposalKey == x.ProposalKey)).Select(x =>
-                        new { x.ProposalKey, x.Title, x.WorkItemTypeKey, x.ParentProposalKey, x.DependencyProposalKeys, x.AccountableRoleKey }), PlanningJson) +
+                        new { x.ProposalKey, x.Title, x.WorkItemTypeKey, x.ParentProposalKey, x.DependencyProposalKeys, x.AccountableRoleKey, x.AcceptanceCriteria, suppliedOutput = descriptions.GetValueOrDefault(x.ProposalKey) ?? x.Description }), PlanningJson) +
                     "\nTasks on this page: " + JsonSerializer.Serialize(page, PlanningJson),
                     value =>
                     {

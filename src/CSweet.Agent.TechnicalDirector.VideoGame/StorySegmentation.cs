@@ -135,7 +135,8 @@ public sealed partial class SpecialistAgent
         // warrants rewriting its brief and routing its dependencies again on the initial review.
         if (corrections == null)
             inventory = new(inventory.Groups.Select(g => Unchanged(g) ? Array.Empty<OutcomePart>() : g).ToArray());
-        if (inventory.Groups.All(g => g.Count == 0)) return original;
+        // A decision to keep the proposed boundaries says nothing about omitted inputs.
+        if (sources.Length == 1 && inventory.Groups.All(g => g.Count == 0)) return original;
 
         var leaves = new List<(int Source, OutcomePart? Part)>();
         var checks = new List<SourceCheck>();
@@ -185,7 +186,7 @@ public sealed partial class SpecialistAgent
             return capable.Length == 0 ? siblings : capable;
         }
         var ledger = new { leaves = leaves.Select((l, index) => new { index, source = l.Source, reviewedKey = reviewedKeys?[l.Source], title = l.Part?.Title ?? sources[l.Source].Title,
-            test = l.Part?.Test, consumerScope = l.Part == null ? draft.Tasks[l.Source].Description : null,
+            test = l.Part?.Test, existingInputs = fixedInputs[index], acceptance = sources[l.Source].checks, consumerScope = l.Part == null ? draft.Tasks[l.Source].Description : null,
             needsBrowserScenario = l.Part?.ObserveInteraction ?? (draft.Tasks[l.Source].InteractionCriteria.Count > 0), browserVerification = l.Part?.BrowserVerification ?? draft.Tasks[l.Source].BrowserVerification }),
             checks = movableChecks.Select((c, index) => new { index, c.Source, c.Text, c.Interactive,
                 sourceEvidenceOwners = c.Interactive ? EvidenceOwners(c) : null }),
@@ -196,10 +197,16 @@ public sealed partial class SpecialistAgent
             "outcome dependencies and evidence", """
             Wire the reviewed outcomes. Code carries forward all dependencies between untouched tickets. For each affectedDependencies row,
             select which listed consumer needs which listed input. Group these decisions in routes [{consumer, inputs}] using zero-based leaf indexes.
-            Include direct dependencies among split parts or on earlier outputs when required. Each returned edge must touch a split part (a leaf with a test).
+            Treat each leaf title and test as its output. For EVERY leaf, including unchanged leaves, ask whether its
+            implementation and verification can succeed with only its existingInputs in an otherwise clean workspace.
+            Add missing producers to routes even if neither ticket changed. Check shared entry points, interfaces, observed
+            behavior and instructions that must describe delivered work. Never assume another ticket has already landed.
+            A report or feasibility note that records several observations needs every feature it observes.
+            Trace each conjunct in the verification scope back to the leaf that produces it, including split outputs.
+            A necessary input may appear later in the list. Code orders the acyclic graph. Leave independent outputs parallel.
             Read the consumer's scope and its verification needs. When one split part supplies the shared scenario runner,
             consumers that must run scenarios need a path to that part as well as the runnable shell.
-            Omit empty rows and untouched edges. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.
+            Omit empty rows and edges already listed under existingInputs. Return routes:[] when no additions are needed. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.
             Return checkOwners: one leaf index per supplied check, in check order.
             Put each compound check on the downstream result that can verify the integrated prior work. Verification does not reassign
             its prerequisites' implementation to that ticket. For interactive checks, choose a sourceEvidenceOwners index
@@ -214,11 +221,9 @@ public sealed partial class SpecialistAgent
                 {
                     if (route is null || route.Consumer < 0 || route.Consumer >= leaves.Count || !routed.Add(route.Consumer) ||
                         route.Inputs is not { Count: > 0 } || route.Inputs.Distinct().Count() != route.Inputs.Count ||
-                        route.Inputs.Any(j => j < 0 || j >= leaves.Count || j == route.Consumer ||
-                            j > route.Consumer && corrections?.ContainsKey(leaves[route.Consumer].Source) != true ||
-                            leaves[route.Consumer].Part is null && leaves[j].Part is null))
-                        throw new InvalidOperationException("Use distinct valid inputs and a distinct consumer. Each edge must touch an edited part. Only a corrected consumer may add a later-listed input.");
-                    inputsByLeaf[route.Consumer].AddRange(route.Inputs);
+                        route.Inputs.Any(j => j < 0 || j >= leaves.Count || j == route.Consumer))
+                        throw new InvalidOperationException("Use one row per consumer with distinct valid inputs other than itself.");
+                    inputsByLeaf[route.Consumer].AddRange(route.Inputs.Except(fixedInputs[route.Consumer]));
                 }
                 var owners = new Dictionary<SourceCheck, int>();
                 foreach (var (check, suggested) in movableChecks.Zip(routing.CheckOwners))

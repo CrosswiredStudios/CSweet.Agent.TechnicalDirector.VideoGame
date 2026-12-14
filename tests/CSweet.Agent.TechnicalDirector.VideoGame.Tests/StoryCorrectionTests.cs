@@ -7,6 +7,27 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 public sealed partial class ProgressivePlanningTests
 {
     [Fact]
+    public async Task Unsplit_story_rejects_a_cycle_then_orders_a_later_missing_input()
+    {
+        var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["View the recorded results"] };
+        var readout = new SpecialistAgent.StoryTaskDraft("Show the result", "Consume the shared report",
+            VideoGameWorkItemTypeKeys.Task, VideoGameRoleKeys.Engineer, [], [], [0], [], "none", [], [], []);
+        var report = readout with { Title = "Generate the shared report", Description = "Write measurements",
+            StoryCriterionIndexes = [], AdditionalCriteria = ["Report contains measurements"] };
+        int calls = 0;
+        var result = await SpecialistAgent.ReviewSegmentationAsync((_, type, _) => {
+            var answer = type == typeof(SpecialistAgent.OutcomeInventory) ? """{"groups":[[],[]]}""" :
+                ++calls == 1 ? """{"routes":[{"consumer":0,"inputs":[1]},{"consumer":1,"inputs":[0]}],"checkOwners":[]}""" :
+                """{"routes":[{"consumer":0,"inputs":[1]}],"checkOwners":[]}""";
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer)) { FinishReason = ChatFinishReason.Stop });
+        }, [], new([readout,report]), value => SpecialistAgent.BindStoryTasks(value, story, []), default);
+        Assert.Equal(2, calls);
+        Assert.Equal(report.Title, result.Items[0].Title);
+        Assert.Equal(readout.Title, result.Items[1].Title);
+        Assert.Equal(result.Items[0].ProposalKey, Assert.Single(result.Items[1].DependencyProposalKeys));
+    }
+
+    [Fact]
     public async Task Recorded_revision_keeps_the_later_prerequisite_and_the_existing_downstream_consumer()
     {
         var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["Publish the combined result"] };
@@ -32,7 +53,7 @@ public sealed partial class ProgressivePlanningTests
     }
 
     [Fact]
-    public async Task First_review_that_restates_four_focused_tickets_keeps_their_dependencies_without_rerouting()
+    public async Task First_review_that_restates_four_focused_tickets_checks_inputs_and_preserves_existing_edges()
     {
         using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "first-submission-restated-tickets.json")));
@@ -42,6 +63,8 @@ public sealed partial class ProgressivePlanningTests
         var original = SpecialistAgent.BindStoryTasks(draft, story, [], technicalConstraints: ["Use framework-free Canvas 2D and Web Audio."]);
         int reviews = 0;
         var result = await SpecialistAgent.ReviewSegmentationAsync((_, type, _) => {
+            if (type == typeof(SpecialistAgent.OutcomeRouting))
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, """{"routes":[],"checkOwners":[]}""")) { FinishReason = ChatFinishReason.Stop });
             Assert.Equal(typeof(SpecialistAgent.OutcomeInventory), type);
             reviews++;
             var review = fixture.RootElement.GetProperty("review").GetRawText();
