@@ -56,7 +56,7 @@ public sealed partial class SpecialistAgent
         var client = context.CreateChatClient(new AgentLlmSelection(provider, Settings.GetString("llmModel"),
             new AgentLlmInvocationContext(null, null, "video-game-developer-support")));
         var (guidance, error) = await GenerateGuidanceAsync(async (messages, token) =>
-            (await client.GetResponseAsync(messages, ResponseOptions(GuidanceOutputTokens), token)).Text,
+            (await client.GetResponseAsync(messages, ResponseOptions(), token)).Text,
             SupportMessages(item, support), cancellationToken);
         if (guidance is null) return AgentCoordinationTurnResult.Blocked(error!);
         return AgentCoordinationTurnResult.Completed(

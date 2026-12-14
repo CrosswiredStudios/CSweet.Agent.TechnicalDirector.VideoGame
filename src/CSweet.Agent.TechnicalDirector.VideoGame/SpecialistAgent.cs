@@ -8,10 +8,6 @@ public sealed partial class SpecialistAgent : VideoGameSpecialistAgentBase
 {
     internal const int DefaultContextWindowTokens = 256_000;
     internal const int DefaultOutputTokens = 32_000;
-    internal const int PlanningOutputTokens = 32_000;
-    internal const int ReviewOutputTokens = 8_192;
-    internal const int GuidanceOutputTokens = 4_096;
-    private const int MinimumOutputTokens = 2_048;
     public override string AgentId => "com.csweet.video-game-technical-director";
     public override string Version => "6.16.0";
     protected override string RoleKey => "game-technical-director";
@@ -23,26 +19,21 @@ public sealed partial class SpecialistAgent : VideoGameSpecialistAgentBase
         base.Configure(builder)
             .Number("maxContextWindowTokens", "Maximum context-window tokens", required: true,
                 description: "Planning ceiling for Technical Director model requests; set this no higher than the selected model's real context window.",
-                minimum: 32_769, step: 1_000,
+                minimum: 2, step: 1,
                 defaultValue: DefaultContextWindowTokens)
             .Number("maxOutputTokens", "Maximum output tokens", required: true,
-                description: "Upper limit including reasoning. Task ceilings are 32000 for planning, 8192 for documents/reviews, and 4096 for support/build selection. Lower configured limits are respected.",
-                minimum: MinimumOutputTokens, step: 1_000,
+                description: "Maximum generated tokens including reasoning, subject to the provider and available context.",
+                minimum: 1, step: 1,
                 defaultValue: DefaultOutputTokens,
                 lessThanFieldKey: "maxContextWindowTokens");
 
-    internal static int ResolveOutputTokens(AgentSettings settings, int taskCeiling = PlanningOutputTokens)
+    internal static int ResolveOutputTokens(AgentSettings settings)
     {
-        var contextWindow = Math.Max(settings.GetInt32("maxContextWindowTokens", DefaultContextWindowTokens),
-            MinimumOutputTokens + 1);
-        var output = Math.Max(settings.GetInt32("maxOutputTokens", DefaultOutputTokens),
-            MinimumOutputTokens);
-        return Math.Min(taskCeiling, Math.Min(output, contextWindow - 1));
+        var contextWindow = Math.Max(2, settings.GetInt32("maxContextWindowTokens", DefaultContextWindowTokens));
+        var output = settings.GetInt32("maxOutputTokens", DefaultOutputTokens);
+        return Math.Clamp(output, 1, contextWindow - 1);
     }
 
-    protected override ChatOptions? ResponseOptions() =>
-        ResponseOptions(ReviewOutputTokens);
-
-    private ChatOptions ResponseOptions(int taskCeiling) =>
-        new() { MaxOutputTokens = ResolveOutputTokens(Settings, taskCeiling) };
+    protected override ChatOptions ResponseOptions() =>
+        new() { MaxOutputTokens = ResolveOutputTokens(Settings) };
 }

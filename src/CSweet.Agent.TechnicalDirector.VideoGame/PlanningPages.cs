@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Schema;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using CrosswiredStudios.VideoGame.AgentKit;
 using CSweet.Agent.SDK.VideoGame.Contracts;
@@ -12,7 +13,6 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 public sealed partial class SpecialistAgent
 {
     internal const int PlanningPageSize = 3;
-    internal const int MaximumPlanningPageCharacters = 128_000;
     internal const string PlanningGeneratorFailure = "[csweet.planning.generator]";
     private static readonly JsonSerializerOptions PlanningJson = CreatePlanningJson();
     internal sealed record PlanningDescription(string ProposalKey, string Description);
@@ -35,7 +35,7 @@ public sealed partial class SpecialistAgent
         var digest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             messages.Select(x => new { role = x.Role.ToString(), text = x.Text }))));
         var key = "technical-planning-pages:" + digest;
-        var saved = await context.Platform.ReadOperatingStateAsync<PlanningCheckpoint>(key, token);
+        var saved = await ReadProgressiveStateAsync<PlanningCheckpoint>(context, key, token);
         var retained = saved?.Payload;
         var indexPersisted = retained is not null;
         var persistedPages = new HashSet<int>();
@@ -46,7 +46,7 @@ public sealed partial class SpecialistAgent
             var pages = retained.Outline.DeliveryItems.Where(x => !IsPlanningContainer(x)).Chunk(PlanningPageSize).ToArray();
             for (var index = 0; index < pages.Length; index++)
             {
-                var page = await context.Platform.ReadOperatingStateAsync<PlanningBriefCheckpoint>($"{key}:page:{index}", token);
+                var page = await ReadProgressiveStateAsync<PlanningBriefCheckpoint>(context, $"{key}:page:{index}", token);
                 if (page is null) continue;
                 if (page.Payload.OutlineDigest != outlineDigest ||
                     !page.Payload.Descriptions.Keys.ToHashSet().SetEquals(pages[index].Select(x => x.ProposalKey)))
@@ -58,18 +58,18 @@ public sealed partial class SpecialistAgent
         }
         return await GeneratePlanningPagesAsync(async (pageMessages, type, ct) =>
         {
-            var options = ResponseOptions(PlanningOutputTokens);
+            var options = ResponseOptions();
             options.ResponseFormat = ChatResponseFormat.ForJsonSchema(
                 PlanningResponseSchema(type), "planning_page");
             return await client.GetResponseAsync(pageMessages, options, ct);
         }, messages, digest, retained, async (checkpoint, ct) =>
         {
-            // Operating-state payloads are bounded to 128,000 characters. Keep the index
+            // Each operating-state record has its own serialized size bound. Keep the index
             // separate from each three-task brief page instead of growing one record.
             var indexCheckpoint = checkpoint with { Descriptions = new Dictionary<string, string>() };
             if (!indexPersisted)
             {
-                await new RevisionSafeProjectState(context.Platform).MergeAsync<PlanningCheckpoint>(key,
+                await SavePlanningCheckpointAsync(context, key, indexCheckpoint,
                     "video-game.technical-planning-pages.v1", 1, current => MergePlanningCheckpoint(current, indexCheckpoint),
                     new Dictionary<string, string> { ["input"] = digest }, "planning-index:" + digest, ct);
                 indexPersisted = true;
@@ -81,13 +81,30 @@ public sealed partial class SpecialistAgent
                 if (persistedPages.Contains(index) || !pages[index].All(x => checkpoint.Descriptions.ContainsKey(x.ProposalKey))) continue;
                 var payload = new PlanningBriefCheckpoint(outlineDigest, pages[index].ToDictionary(x => x.ProposalKey, x => checkpoint.Descriptions[x.ProposalKey]));
                 var pageKey = $"{key}:page:{index}";
-                await new RevisionSafeProjectState(context.Platform).MergeAsync<PlanningBriefCheckpoint>(pageKey,
+                await SavePlanningCheckpointAsync(context, pageKey, payload,
                     "video-game.technical-planning-briefs.v1", 1, current => current is null || JsonSerializer.Serialize(current) == JsonSerializer.Serialize(payload)
                         ? payload : throw new InvalidOperationException("A retained brief page changed during concurrent planning."),
                     new Dictionary<string, string> { ["outline"] = outlineDigest }, "planning-brief:" + digest + ":" + index, ct);
                 persistedPages.Add(index);
             }
         }, token);
+    }
+
+    private static async Task SavePlanningCheckpointAsync<T>(AgentRuntimeContext context, string key, T value,
+        string schema, int version, Func<T?, T> merge, Dictionary<string, string> revisions, string idempotencyKey, CancellationToken token) where T : class
+    {
+        var state = new RevisionSafeProjectState(context.Platform);
+        var json = JsonSerializer.Serialize(value);
+        if (json.Length <= AgentOperatingStateValidation.MaximumPayloadCharacters)
+        {
+            await state.MergeAsync<T>(key, schema, version, merge, revisions, idempotencyKey, token);
+            return;
+        }
+        var marker = await WritePageMarkerAsync(key, json, context, token);
+        await state.MergeAsync<JsonObject>(key, schema, version,
+            current => current is null || JsonNode.DeepEquals(current, marker) ? marker :
+                throw new InvalidOperationException("Concurrent planning changed the saved checkpoint."),
+            revisions, idempotencyKey, token);
     }
 
     internal static PlanningCheckpoint MergePlanningCheckpoint(PlanningCheckpoint? current, PlanningCheckpoint next)
@@ -123,11 +140,7 @@ public sealed partial class SpecialistAgent
                 "This phase supersedes the request for detailed implementation briefs: descriptions are concise scope summaries only; " +
                 "do not include pseudocode yet. Detailed briefs will be generated in separate small pages. " +
                 "Do not reduce scope or combine independent tasks to fit an item count. Return the PlanningOutput contract as JSON.",
-                value => {
-                    ValidatePlanningOutline(value);
-                    if (JsonSerializer.Serialize(new PlanningCheckpoint(inputDigest, value, new Dictionary<string, string>())).Length > MaximumPlanningPageCharacters)
-                        throw new InvalidOperationException("The compact scope index exceeds durable-state bounds. Remove repeated wording without dropping requirements or tasks.");
-                }, MaximumPlanningPageCharacters, token);
+                value => ValidatePlanningOutline(value, partialIncrement), token);
             outline = outline with { DeliveryItems = outline.DeliveryItems.Select(NormalizeCoreRoleSkills).ToArray() };
             ValidatePlanningOutline(outline, partialIncrement);
             var descriptions = saved?.Descriptions.ToDictionary() ?? new Dictionary<string, string>();
@@ -164,7 +177,7 @@ public sealed partial class SpecialistAgent
                         var issues = EngineeringBriefIssues(page.Select(item => item with {
                             Description = ImplementationBrief.FormatSections(value.Items.Single(x => x.ProposalKey == item.ProposalKey).Description) }).ToArray());
                         if (issues.Count > 0) throw new InvalidOperationException(string.Join("; ", issues));
-                    }, MaximumPlanningPageCharacters, token);
+                    }, token);
                 foreach (var item in response.Items) descriptions[item.ProposalKey] = ImplementationBrief.FormatSections(item.Description);
                 await save(new(inputDigest, outline, descriptions.ToDictionary()), token);
             }
@@ -198,7 +211,7 @@ public sealed partial class SpecialistAgent
     private static async Task<T> ReadPlanningPageAsync<T>(
         Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
         IReadOnlyList<ChatMessage> grounded, string phase, string instruction, Action<T> validate,
-        int maximumCharacters, CancellationToken token, bool includeRejectedDraft = false)
+        CancellationToken token, bool includeRejectedDraft = false)
     {
         string? rejectedDraft = null;
         string? issue = null;
@@ -218,7 +231,6 @@ public sealed partial class SpecialistAgent
             try
             {
                 if (response.FinishReason == ChatFinishReason.Length) throw new JsonException("The page exhausted its output budget.");
-                if (response.Text.Length > maximumCharacters) throw new JsonException($"The page exceeds {maximumCharacters} characters; omit repetition, never scope.");
                 using var document = JsonDocument.Parse(UnwrapPlanningJson(response.Text));
                 RequireUniquePlanningProperties(document.RootElement);
                 var value = document.RootElement.Deserialize<T>(PlanningJson) ?? throw new JsonException("The page is empty.");
@@ -228,10 +240,9 @@ public sealed partial class SpecialistAgent
             catch (Exception error) when (error is JsonException or InvalidOperationException)
             {
                 if (includeRejectedDraft)
-                    rejectedDraft = response.Text.Length <= maximumCharacters && response.FinishReason != ChatFinishReason.Length
-                        ? response.Text : null;
+                    rejectedDraft = response.FinishReason == ChatFinishReason.Length ? null : response.Text;
                 if (issue is not null && !earlier.Contains(lastProblem!) && lastProblem != error.Message) earlier.Add(lastProblem!);
-                lastProblem = error.Message.Length <= 400 ? error.Message : error.Message[..400];
+                lastProblem = error.Message;
                 issue = $"{phase} (finish={response.FinishReason?.ToString() ?? "unknown"}, characters={response.Text.Length}): {error.Message}";
             }
         }

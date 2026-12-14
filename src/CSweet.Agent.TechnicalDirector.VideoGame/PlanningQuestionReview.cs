@@ -22,7 +22,7 @@ public sealed partial class SpecialistAgent
         var digest = request.ReviewDirectionsDigest ?? request.DirectionsDigest;
         var key = "planning-directions:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(scopeKey + ":" + digest)));
-        var retained = await context.Platform.ReadOperatingStateAsync<PlanningDirectionOverlay>(key, token);
+        var retained = await ReadProgressiveStateAsync<PlanningDirectionOverlay>(context, key, token);
         var overlay = retained?.Payload;
         if (request.Phase == "Direction" || request.Phase == "Outline" && request.ManagerDirections is { Count: > 0 })
         {
@@ -52,20 +52,35 @@ public sealed partial class SpecialistAgent
     {
         if (assessment?.Questions is null || assessment.Questions.Count != count ||
             assessment.Questions.Any(x => x is null) ||
-            assessment.Questions.Select(x => x.Index).Distinct().Count() != count ||
-            assessment.Questions.Any(x => x.Index < 0 || x.Index >= count ||
-                x.Disposition is not ("authority" or "follow-up" or "resolved" or "conflict") ||
-                string.IsNullOrWhiteSpace(x.Reason) || x.Reason.Length > 1200 ||
-                x.EvidenceIndexes is null || x.EvidenceIndexes.Distinct().Count() != x.EvidenceIndexes.Count ||
-                x.EvidenceIndexes.Any(i => i < 0 || i >= evidenceCount) ||
-                x.WorkIndexes is null || x.WorkIndexes.Distinct().Count() != x.WorkIndexes.Count ||
-                x.WorkIndexes.Any(i => i < 0 || i >= workCount) ||
-                x.Disposition == "follow-up" && (string.IsNullOrWhiteSpace(x.Check) || x.Check.Length > 600 ||
-                    !x.EvidenceIndexes.Any(i => i < approvedCount)) ||
-                x.Disposition == "authority" && (x.EvidenceIndexes.Count == 0 || x.WorkIndexes.Count == 0) ||
-                x.Disposition == "conflict" && (x.EvidenceIndexes.Count < 2 ||
-                    !x.EvidenceIndexes.Any(i => i < approvedCount) || x.WorkIndexes.Count == 0)))
-            throw new InvalidOperationException("Every question needs one disposition. Cite supplied evidence and affected work for current blockers, or a verifiable check for follow-up.");
+            !assessment.Questions.Select(x => x.Index).Order().SequenceEqual(Enumerable.Range(0, count)))
+            throw new InvalidOperationException($"Return each question index from 0 through {count - 1} exactly once.");
+
+        foreach (var x in assessment.Questions)
+        {
+            void Require(bool valid, string correction)
+            {
+                if (!valid) throw new InvalidOperationException($"Question {x.Index}: {correction}");
+            }
+
+            Require(x.Disposition is "authority" or "follow-up" or "resolved" or "conflict",
+                "Use authority, follow-up, resolved or conflict.");
+            Require(!string.IsNullOrWhiteSpace(x.Reason), "Give a nonblank reason.");
+            Require(ValidIndexes(x.EvidenceIndexes, evidenceCount), "Supply unique evidenceIndexes from the evidence list.");
+            Require(ValidIndexes(x.WorkIndexes, workCount), "Supply unique workIndexes from the work list.");
+            if (x.Disposition == "follow-up")
+            {
+                Require(!string.IsNullOrWhiteSpace(x.Check), "Provide a verifiable follow-up check.");
+                Require(x.EvidenceIndexes.Any(i => i < approvedCount), "Cite an approved requirement for the follow-up.");
+            }
+            if (x.Disposition is "authority" or "conflict")
+                Require(x.EvidenceIndexes.Count > 0 && x.WorkIndexes.Count > 0, "Cite evidence and affected work for a current blocker.");
+            if (x.Disposition == "conflict")
+                Require(x.EvidenceIndexes.Count >= 2 && x.EvidenceIndexes.Any(i => i < approvedCount),
+                    "Cite an approved requirement and a distinct conflicting source.");
+        }
+
+        static bool ValidIndexes(IReadOnlyList<int>? indexes, int limit) =>
+            indexes is not null && indexes.Distinct().Count() == indexes.Count && indexes.All(i => i >= 0 && i < limit);
     }
 
     private async Task<PlanningQuestionReviewResult> ReviewPlanningQuestionsAsync(ProgressiveScopeIndex scope,
@@ -91,12 +106,12 @@ public sealed partial class SpecialistAgent
                 x.EvidenceIndexes.Select(i => evidence[i].Text.Trim()).Distinct(StringComparer.Ordinal).Count() < 2))
                 throw new InvalidOperationException("Cite two distinct pieces of evidence for a current conflict.");
         }
-        var retained = await context.Platform.ReadOperatingStateAsync<PlanningQuestionAssessment>(key, token);
+        var retained = await ReadProgressiveStateAsync<PlanningQuestionAssessment>(context, key, token);
         var result = retained?.Payload ?? await ReadPlanningPageAsync<PlanningQuestionAssessment>(generate, messages,
             "planning question review",
             """
             Review each indexed item against the accepted requirements and recorded direction. Keep the accepted plan intact.
-            Return one judgment per index with disposition, reason, evidenceIndexes, workIndexes, and check when follow-up is needed.
+            Return one judgment per index with disposition, concise reason, evidenceIndexes, workIndexes, and check when follow-up is needed.
             A conflict means the next approved step cannot proceed. Cite the approved requirement and a distinct incompatible binding
             requirement, observed fact, or explicit direction to change it. Identify the work that cannot proceed and why. A conditional
             warning, possible future change, or planned experiment is not evidence that a conflict has occurred.
@@ -111,7 +126,7 @@ public sealed partial class SpecialistAgent
                 questions = reviewItems.Select((question, index) => new { index, question }),
                 evidence = evidence.Select((item, index) => new { index, item.Kind, item.Text }),
                 work = work.Select((item, index) => new { index, item.Title, item.Description, item.AcceptanceCriteria })
-            }, PlanningJson), Validate, MaximumPlanningPageCharacters, token);
+            }, PlanningJson), Validate, token);
         Validate(result);
         if (retained is null) await SaveProgressiveStateAsync(key, result, context, token);
         string[] Cited(PlanningQuestionDisposition question) => question.EvidenceIndexes.Select(i => evidence[i].Text).ToArray();

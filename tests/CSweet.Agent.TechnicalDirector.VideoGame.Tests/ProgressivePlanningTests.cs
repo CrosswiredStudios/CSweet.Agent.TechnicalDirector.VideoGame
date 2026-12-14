@@ -250,7 +250,7 @@ public sealed partial class ProgressivePlanningTests
             .RegisterCapability<AgentOperatingStateReadRequest, AgentOperatingStateReadResponse>(PlatformCapabilities.AgentOperatingStateRead,
                 (r, _) => Task.FromResult(new AgentOperatingStateReadResponse(states.GetValueOrDefault(r.StateKey))))
             .RegisterCapability<AgentOperatingStateWriteRequest, AgentOperatingStateResponse>(PlatformCapabilities.AgentOperatingStateWrite, (r, _) => {
-                Assert.InRange(r.Payload.GetRawText().Length, 1, 128000);
+                Assert.InRange(r.Payload.GetRawText().Length, 1, AgentOperatingStateValidation.MaximumPayloadCharacters);
                 var value = new AgentOperatingStateResponse(Guid.NewGuid(), r.StateKey, r.SchemaId, r.SchemaVersion, "Active",
                     new Dictionary<string,string>(), [], "binding", [], Guid.NewGuid(), r.Payload, states.GetValueOrDefault(r.StateKey)?.Revision + 1 ?? 1, now, now);
                 states[r.StateKey] = value; return Task.FromResult(value);
@@ -384,7 +384,7 @@ public sealed partial class ProgressivePlanningTests
         .RegisterCapability<AgentOperatingStateReadRequest, AgentOperatingStateReadResponse>(PlatformCapabilities.AgentOperatingStateRead,
             (r, _) => Task.FromResult(new AgentOperatingStateReadResponse(states.GetValueOrDefault(r.StateKey))))
         .RegisterCapability<AgentOperatingStateWriteRequest, AgentOperatingStateResponse>(PlatformCapabilities.AgentOperatingStateWrite, (r, _) => {
-            Assert.InRange(r.Payload.GetRawText().Length, 1, 128000);
+            Assert.InRange(r.Payload.GetRawText().Length, 1, AgentOperatingStateValidation.MaximumPayloadCharacters);
             var value = new AgentOperatingStateResponse(Guid.NewGuid(), r.StateKey, r.SchemaId, r.SchemaVersion, "Active",
                 new Dictionary<string,string>(), [], "binding", [], Guid.NewGuid(), r.Payload, 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
             Assert.False(states.ContainsKey(r.StateKey), "Accepted pages must not be rewritten.");
@@ -395,20 +395,20 @@ public sealed partial class ProgressivePlanningTests
         Guid.NewGuid(), 1, new string('b',64), "concept", "vision", new string('c',64));
 
     [Theory]
-    [InlineData(128000, true)]
-    [InlineData(128001, false)]
-    public async Task Planning_response_accepts_128000_characters_and_rejects_only_above_the_limit(int length, bool accepted)
+    [InlineData(128000)]
+    [InlineData(128001)]
+    public async Task Planning_response_size_is_independent_of_serialized_checkpoint_size(int length)
     {
         var scope = Scope(); var client = new Client(); EnqueueOutline(client, scope);
         var manifest = client.Responses.Dequeue(); var page = client.Responses.Dequeue(); var coverage = client.Responses.Dequeue();
         client.Responses.Enqueue(manifest);
-        for (var attempt = 0; attempt < (accepted ? 1 : 3); attempt++) client.Responses.Enqueue(page.PadRight(length));
+        client.Responses.Enqueue(page.PadRight(length));
         client.Responses.Enqueue(coverage);
         var states = new Dictionary<string, AgentOperatingStateResponse>();
         var result = await new SpecialistAgent().GenerateProgressivePlanningAsync(StateRuntime(states).CreateContext(), client, [],
             ["First playable\n\nAll levels and polish"], Cycle(), new("Outline", new string('d',64)), default);
-        Assert.Equal(accepted, result.Artifact is not null);
-        if (!accepted) { Assert.Contains("[csweet.planning.generator]", result.Content); Assert.Contains("128000", result.Content); }
+        Assert.True(result.Artifact is not null, result.Content);
+        Assert.Equal(3, client.Calls);
     }
 
     [Fact]
@@ -454,12 +454,31 @@ public sealed partial class ProgressivePlanningTests
         }) Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateOutlineManifest(bad));
     }
 
-    private sealed class Client : IChatClient
+    private sealed class Client(LocalReviewModel? live = null) : IChatClient
     {
         public readonly Queue<string> Responses = new(); public int Calls;
         public readonly List<ChatMessage[]> Prompts = new();
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-        { Calls++; Prompts.Add(messages.ToArray()); Assert.NotNull(options?.ResponseFormat); return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Responses.Dequeue())) { FinishReason = ChatFinishReason.Stop }); }
+        {
+            Calls++;
+            Prompts.Add(messages.ToArray());
+            Assert.NotNull(options?.ResponseFormat);
+            if (live is not null) return ReviewAsync(live, Prompts[^1], options, cancellationToken);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Responses.Dequeue())) { FinishReason = ChatFinishReason.Stop });
+        }
+
+        private static async Task<ChatResponse> ReviewAsync(LocalReviewModel model, ChatMessage[] messages, ChatOptions options, CancellationToken token)
+        {
+            var schema = Assert.IsType<ChatResponseFormatJson>(options.ResponseFormat).Schema;
+            var response = await model.ReplyAsync(JsonSerializer.SerializeToElement(new {
+                messages = messages.Select(m => new { role = m.Role.Value, text = m.Text, contents = Array.Empty<object>() }),
+                responseSchema = schema
+            }), token);
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, response.GetProperty("text").GetString()))
+            {
+                FinishReason = response.GetProperty("finishReason").GetString() == "length" ? ChatFinishReason.Length : ChatFinishReason.Stop
+            };
+        }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public object? GetService(Type type, object? key = null) => null;
         public void Dispose() { }

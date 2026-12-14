@@ -3,6 +3,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Fixtures/prism-breaker-planning-question.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/shardfall-windows-feasibility.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/first-submission-restated-tickets.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/neon-flash-next-inline-briefs.json" CopyToOutputDirectory="PreserveNewest" />

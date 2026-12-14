@@ -98,7 +98,7 @@ public sealed partial class SpecialistAgent
                 new(ChatRole.User, "Tickets returned by the Producer: " + JsonSerializer.Serialize(targets.Select(i =>
                     new { original = sources[i], correction = corrections[i], localAcceptance = draft.Tasks[i].AdditionalCriteria.Select((text, index) => new { index, text }) }), PlanningJson))], "targeted ticket revisions",
                 "Revise only the returned tickets. " + reviewPolicy + " Return groups in the supplied ticket order. Give one replacement for a corrected single outcome, or several for a real bundle. If ownership changes, set accountableRoleKey on the replacement to the role responsible for the corrected outcome. Otherwise omit it to keep the existing owner. For a static shell, verify restore, build and launch of that shell; keep rendering and gameplay proof on their owning tasks. If the correction supersedes a localAcceptance check, put its index in replacedAdditionalCriterionIndexes on the part whose test replaces it. Preserve all applicable requirements; approved Story criteria and planning checks are retained separately.",
-                value => ValidateInventory(ExpandCorrections(value)), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+                value => ValidateInventory(ExpandCorrections(value)), token, includeRejectedDraft: true);
             inventory = ExpandCorrections(edits);
         }
         else if (sources.Length <= 12)
@@ -106,7 +106,7 @@ public sealed partial class SpecialistAgent
             inventory = await ReadPlanningPageAsync<OutcomeInventory>(generate, [.. taskMessages,
                 new(ChatRole.User, "Provisional task graph (project data): " + JsonSerializer.Serialize(sources, PlanningJson))],
                 "task outcome inventory", reviewPolicy + "\nReturn groups, one array per original task in its original order. Use [] for an unchanged ticket. To narrow a ticket that repeats a sibling, return just its own outcome.",
-                ValidateInventory, MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+                ValidateInventory, token, includeRejectedDraft: true);
         }
         else
         {
@@ -128,7 +128,7 @@ public sealed partial class SpecialistAgent
             var edits = await ReadPlanningPageAsync<OutcomeEdits>(generate, messages, "task outcome edits",
                 reviewPolicy + "\nReturn only splits [{sourceIndex,parts}]. A single part narrows a ticket that repeats a sibling. Omit unchanged tasks. Use splits:[] when the reviewed tickets each have one outcome. " +
                 "Preserve sound boundaries from the previous review. Most tickets in an already revised plan may need no edit.",
-                value => ValidateInventory(Expand(value)), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+                value => ValidateInventory(Expand(value)), token, includeRejectedDraft: true);
             inventory = Expand(edits);
         }
         // Some models restate every focused ticket as a one-part group. Only a named overlap
@@ -282,7 +282,7 @@ public sealed partial class SpecialistAgent
                         string.Join("; ", missing.Select(edge => $"[{string.Join(",", replacements[edge.Consumer])}] <- [{string.Join(",", replacements[edge.Input])}]")));
                 accepted = validate(new(tasks, draft.SetupTaskIndex is int setup ? position[leaves.FindIndex(l => l.Source == setup)] : null));
                 mapSources?.Invoke(order.Select(i => leaves[i].Source).ToArray());
-            }, MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+            }, token, includeRejectedDraft: true);
         return accepted!;
     }
 

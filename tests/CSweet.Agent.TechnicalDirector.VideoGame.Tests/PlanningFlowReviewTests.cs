@@ -7,9 +7,48 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed partial class ProgressivePlanningTests
 {
+    [Fact]
+    public void Prism_breaker_accepts_the_recorded_explanation_and_still_validates_citations()
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "prism-breaker-planning-question.json"));
+        var review = JsonSerializer.Deserialize<SpecialistAgent.PlanningQuestionAssessment>(json, Web)!;
+        Assert.Equal(2131, Assert.Single(review.Questions).Reason.Length);
+        SpecialistAgent.ValidateQuestionAssessment(review, 1, 63, 64, 8);
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateQuestionAssessment(review, 1, 63, 63, 8));
+    }
+
+    [LocalReviewFact]
+    public async Task Live_direction_review_preserves_approved_procedural_assets_after_restart()
+    {
+        using var model = new LocalReviewModel();
+        var client = new Client(model);
+        var scope = Scope();
+        scope = scope with { Plan = scope.Plan with { OpenFeasibilityDecisions = ["May we import audio?"] } };
+        var cycle = Cycle();
+        var directions = new string('d', 64);
+        string[] guidance = ["Generate all audio in code. Imported audio files remain excluded."];
+        var reviewed = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(guidance)));
+        var key = SpecialistAgent.ProgressiveScopeKey(cycle, directions);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(scope)));
+        var states = new Dictionary<string, AgentOperatingStateResponse> { [key] = new(Guid.NewGuid(), key,
+            "video-game.progressive-planning.v1", 1, "Active", new Dictionary<string, string>(), [], "scope", [],
+            Guid.NewGuid(), JsonSerializer.SerializeToElement(scope), 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow) };
+        var request = new SpecialistAgent.ProgressivePlanningRequest("Direction", directions, key, digest, ReviewDirectionsDigest: reviewed, ManagerDirections: guidance);
+        for (int i = 0; i < 2; i++)
+        {
+            var result = await new SpecialistAgent().GenerateProgressivePlanningAsync(StateRuntime(states).CreateContext(), client,
+                [], ["All audio must be generated in code. No imported audio files.\n\nAll levels and polish"], cycle, request, default);
+            Assert.True(result.Artifact is not null, result.Content);
+            var plan = result.Artifact.Payload.GetProperty("progressivePlanning");
+            Assert.Empty(plan.GetProperty("reviewedAuthorityQuestions").EnumerateArray());
+            Assert.Empty(plan.GetProperty("planningFollowUps").EnumerateArray());
+        }
+        Assert.Equal(1, model.Calls);
+    }
+
     [Theory]
-    [InlineData(false)] [InlineData(true)]
-    public async Task Direction_review_reads_frozen_scope_and_assesses_questions_once_without_regenerating_graph(bool amendment)
+    [InlineData(false, 2131)] [InlineData(true, 1481)] [InlineData(false, 130000)]
+    public async Task Direction_review_reads_frozen_scope_and_assesses_questions_once_without_regenerating_graph(bool amendment, int reasonLength)
     {
         var scope = Scope();
         scope = scope with { Plan = scope.Plan with { OpenFeasibilityDecisions = ["Choose an implementation parameter.", "Resolve idle direction."] } };
@@ -23,8 +62,8 @@ public sealed partial class ProgressivePlanningTests
             Guid.NewGuid(), JsonSerializer.SerializeToElement(scope), 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow) };
         var runtime = StateRuntime(states); var client = new Client();
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.PlanningQuestionAssessment([
-            new(0, "follow-up", "Measure the implementation parameter.", [0], [1], "Record a measurement in the spike."),
-            new(1, amendment ? "conflict" : "resolved", "Bound manager direction.", amendment ? [0, 2] : [2], [1])]), Web));
+            new(0, "follow-up", "Measure the implementation parameter.", [0], [1], "Record a measurement in the spike." + new string('x', 601)),
+            new(1, amendment ? "conflict" : "resolved", new string('x', reasonLength), amendment ? [0, 2] : [2], [1])]), Web));
         var request = new SpecialistAgent.ProgressivePlanningRequest("Direction", directions, key, digest, ReviewDirectionsDigest: reviewed, ManagerDirections: managerDirections);
         var result = await new SpecialistAgent().GenerateProgressivePlanningAsync(runtime.CreateContext(), client,
             [new(ChatRole.User, "Authenticated direction: keep the idle treatment within accepted scope.")],
@@ -37,16 +76,30 @@ public sealed partial class ProgressivePlanningTests
                 IReadOnlyList<CSweet.Agent.SDK.VideoGame.Contracts.GameProposedWorkItemV1>>()));
             Assert.Equal(digest, payload.GetProperty("progressivePlanning").GetProperty("outlineDigest").GetString());
             Assert.Equal(0, payload.GetProperty("progressivePlanning").GetProperty("reviewedAuthorityQuestions").GetArrayLength());
-            Assert.Single(payload.GetProperty("progressivePlanning").GetProperty("planningFollowUps").EnumerateArray());
+            var check = Assert.Single(payload.GetProperty("progressivePlanning").GetProperty("planningFollowUps").EnumerateArray());
+            Assert.EndsWith(new string('x', 601), check.GetProperty("check").GetString());
             var follow = (Task<(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Directions)>)typeof(SpecialistAgent).GetMethod("ApplyRetainedPlanningDirectionAsync",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(new SpecialistAgent(),
                 [key, digest, request with { Phase = "Story", ManagerDirections = null }, runtime.CreateContext(), Array.Empty<ChatMessage>(), CancellationToken.None])!;
             Assert.Contains(managerDirections[0], string.Join("\n", (await follow).Messages.Select(x => x.Text)));
 
         }
-        await new SpecialistAgent().GenerateProgressivePlanningAsync(runtime.CreateContext(), client, [],
+        var count = states.Count;
+        var replay = await new SpecialistAgent().GenerateProgressivePlanningAsync(StateRuntime(states).CreateContext(), client, [],
             ["First playable\n\nAll levels and polish"], cycle, request, default);
-        Assert.Equal(1, client.Calls); Assert.Equal(3, states.Count);
+        Assert.Equal(result.Content, replay.Content);
+        Assert.Equal(1, client.Calls); Assert.Equal(count, states.Count);
+        if (reasonLength > AgentOperatingStateValidation.MaximumPayloadCharacters)
+        {
+            Assert.True(count > 3);
+            var chunk = states.First(pair => pair.Value.Payload.TryGetProperty("Bytes", out _));
+            states.Remove(chunk.Key);
+            var incomplete = await new SpecialistAgent().GenerateProgressivePlanningAsync(StateRuntime(states).CreateContext(), client, [],
+                ["First playable\n\nAll levels and polish"], cycle, request, default);
+            Assert.Null(incomplete.Artifact);
+            Assert.Contains("missing page", incomplete.Content);
+            Assert.Equal(1, client.Calls);
+        }
     }
 
     [Theory]

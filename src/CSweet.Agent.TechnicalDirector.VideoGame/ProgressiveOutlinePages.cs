@@ -77,10 +77,10 @@ public sealed partial class SpecialistAgent
         IReadOnlyList<ChatMessage> messages, string key, IReadOnlyList<ScopeSource> sources, bool mayGenerate, CancellationToken token, ProjectStack? stack)
     {
         // Existing accepted single-record outlines retain their identity and remain readable.
-        var legacy = await context.Platform.ReadOperatingStateAsync<ProgressiveScopeIndex>(key, token);
+        var legacy = await ReadProgressiveStateAsync<ProgressiveScopeIndex>(context, key, token);
         if (legacy is not null) { ValidateProgressiveOutline(legacy.Payload, sources); return legacy.Payload; }
         var manifestKey = key + ":manifest";
-        var saved = await context.Platform.ReadOperatingStateAsync<OutlineManifest>(manifestKey, token);
+        var saved = await ReadProgressiveStateAsync<OutlineManifest>(context, manifestKey, token);
         if (!mayGenerate && saved is null) throw new InvalidOperationException("The exact accepted scope outline is unavailable; publish it before requesting detail.");
         var manifest = saved?.Payload ?? await ReadPlanningPageAsync<OutlineManifest>(generate, messages, "complete scope manifest",
             "Return a compact complete identity/dependency manifest for ALL approved scope, including non-goals, content, polish, QA and release. " +
@@ -90,7 +90,7 @@ public sealed partial class SpecialistAgent
             "Structure example only, not project scope: {\"increments\":[{\"epicKey\":\"example-epic\",\"storyKey\":\"example-story\",\"title\":\"Playable increment\",\"dependencyEpicKeys\":[]}],\"feasibilityFindings\":[],\"technicalConstraints\":[],\"openFeasibilityDecisions\":[]}. " +
             "Order increments by actual prerequisites, starting with project setup in the first playable increment. Include any required package lock in that work and verify a clean launch. Dependencies name earlier Epics only. " +
             "Use explicit feasibilityFindings, technicalConstraints and openFeasibilityDecisions arrays. Do not drop any accepted requirement. " +
-            "Use the exact accepted source ledger supplied as project data.", ValidateOutlineManifest, MaximumPlanningPageCharacters, token);
+            "Use the exact accepted source ledger supplied as project data.", ValidateOutlineManifest, token);
         ValidateOutlineManifest(manifest);
         if (saved is null)
         {
@@ -98,14 +98,14 @@ public sealed partial class SpecialistAgent
             manifest = (await SaveProgressiveStateAsync(manifestKey, manifest, context, token)).Payload;
         }
         var digest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(manifest)));
-        var completed = await context.Platform.ReadOperatingStateAsync<OutlineCompletion>(key + ":outline-completed", token);
+        var completed = await ReadProgressiveStateAsync<OutlineCompletion>(context, key + ":outline-completed", token);
         if (!mayGenerate && completed is null) throw new InvalidOperationException("The scope outline is incomplete; resume its Outline phase before Story refinement.");
         var items = new List<GameProposedWorkItemV1>();
         var pages = manifest.Increments.Chunk(PlanningPageSize).ToArray();
         for (var number = 0; number < pages.Length; number++)
         {
             var pageKey = key + ":outline:" + number;
-            var retained = await context.Platform.ReadOperatingStateAsync<OutlineItemPage>(pageKey, token);
+            var retained = await ReadProgressiveStateAsync<OutlineItemPage>(context, pageKey, token);
             if (retained is null && (!mayGenerate || completed is not null)) throw new InvalidOperationException("A completed outline is missing a validated page.");
             var selected = pages[number];
             OutlineItemPage page;
@@ -116,7 +116,7 @@ public sealed partial class SpecialistAgent
             {
                 var draft = await ReadPlanningPageAsync<OutlineDraftPage>(generate, messages, "scope outline page " + number,
                     OutlinePageInstructions() + "\nRequested increments: " + JsonSerializer.Serialize(selected, PlanningJson),
-                    value => ValidateOutlineItemPage(BindOutlinePage(value, digest, selected), digest, selected), MaximumPlanningPageCharacters, token);
+                    value => ValidateOutlineItemPage(BindOutlinePage(value, digest, selected), digest, selected), token);
                 page = BindOutlinePage(draft, digest, selected);
             }
             ValidateOutlineItemPage(page, digest, selected);
@@ -132,7 +132,7 @@ public sealed partial class SpecialistAgent
         for (var number = 0; number < sourcePages.Length; number++)
         {
             var pageKey = key + ":coverage:" + number;
-            var retained = await context.Platform.ReadOperatingStateAsync<OutlineCoveragePage>(pageKey, token);
+            var retained = await ReadProgressiveStateAsync<OutlineCoveragePage>(context, pageKey, token);
             if (retained is null && (!mayGenerate || completed is not null)) throw new InvalidOperationException("A completed outline is missing a coverage page.");
             var selected = sourcePages[number];
             void Validate(OutlineCoveragePage value)
@@ -148,7 +148,7 @@ public sealed partial class SpecialistAgent
                 IReadOnlyList<ChatMessage> coverageMessages = [new(ChatRole.System, ProgressivePlanningPolicy())];
                 var draft = await ReadPlanningPageAsync<CoverageIndexDraft>(generate, coverageMessages, "scope coverage page " + number,
                     CoverageIndexInstructions(number, selected, coverageStories),
-                    value => Validate(BindCoverageIndexes(value, digest, selected, coverageStories)), MaximumPlanningPageCharacters, token);
+                    value => Validate(BindCoverageIndexes(value, digest, selected, coverageStories)), token);
                 page = BindCoverageIndexes(draft, digest, selected, coverageStories);
             }
             Validate(page);

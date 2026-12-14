@@ -141,11 +141,11 @@ public sealed partial class SpecialistAgent
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<ChatMessage> projectMessages, string key,
         IReadOnlyList<ScopeSource> sources, bool mayGenerate, Action<int> setRoadmapSourceCount, CancellationToken token, ProjectStack? stack)
     {
-        var saved = await context.Platform.ReadOperatingStateAsync<ProgressiveScopeIndex>(key, token);
+        var saved = await ReadProgressiveStateAsync<ProgressiveScopeIndex>(context, key, token);
         if (saved is not null) return saved.Payload;
         if (!mayGenerate) throw new InvalidOperationException("The requested approved roadmap is missing.");
         var inventoryKey = key + ":commitments";
-        var inventory = (await context.Platform.ReadOperatingStateAsync<ApprovedCommitments>(inventoryKey, token))?.Payload;
+        var inventory = (await ReadProgressiveStateAsync<ApprovedCommitments>(context, inventoryKey, token))?.Payload;
         if (inventory == null)
         {
             var inventoryAttempts = 0;
@@ -161,7 +161,7 @@ public sealed partial class SpecialistAgent
                 // The first two attempts ask the model to cite or remove uncited entries. The last attempt
                 // accepts the cited ones, so a few uncitable statements cannot fail the whole roadmap.
                 value => ValidateCommitments(++inventoryAttempts < 3 ? value : WithoutUncited(value, sources.Count, out _), sources.Count),
-                MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+                token, includeRejectedDraft: true);
             inventory = WithoutUncited(inventory, sources.Count, out var omitted);
             if (omitted.Count > 0)
                 await context.ReportProgressAsync(new { roadmapInventory = "statements without an accepted source were omitted", omitted }, token);
@@ -188,7 +188,7 @@ public sealed partial class SpecialistAgent
             "Every Epic must own at least one commitment marked Outcome. Do not create an Epic to hold, baseline, trace or govern constraints. " +
             "An Epic is a prerequisite only when the later Epic cannot be built or tested without its result; agreement on scope, authority or exclusions is never a prerequisite. " +
             $"Valid commitment indexes are 0..{obligations.Length - 1}. Return Epics and the three findings arrays.",
-            value => BindRoadmap(value, obligations, constraintSources), MaximumPlanningPageCharacters, token, includeRejectedDraft: true);
+            value => BindRoadmap(value, obligations, constraintSources), token, includeRejectedDraft: true);
         var roadmap = BindRoadmap(draft, obligations, constraintSources);
         if (stack != null)
             roadmap = roadmap with { Plan = roadmap.Plan with { TechnicalConstraints = stack.IncludeDecision(roadmap.Plan.TechnicalConstraints) } };
@@ -209,13 +209,13 @@ public sealed partial class SpecialistAgent
         foreach (var epic in roadmap.Plan.DeliveryItems.Where(e => selected.Any(s => s.StartsWith(e.ProposalKey + ".story-", StringComparison.Ordinal))))
         {
             var sliceKey = key + ":slices:" + epic.ProposalKey;
-            var saved = await context.Platform.ReadOperatingStateAsync<StorySlices>(sliceKey, token);
+            var saved = await ReadProgressiveStateAsync<StorySlices>(context, sliceKey, token);
             if (saved is null && request.StoryKey != epic.ProposalKey + ".story-1")
                 throw new InvalidOperationException("The requested prior Story definition is missing.");
             var slices = saved?.Payload ?? await ReadPlanningPageAsync<StorySlices>(generate, messages, "approaching Epic",
                 "Split ONLY this approaching Epic into independently verifiable Stories. Keep a single Story when it suffices. Give each title, outcome, acceptanceCriteria, zero-based epicCriterionIndexes and earlier prerequisiteIndexes. " +
                 "Set deliversRunnableBuild for each Story based on its approved outcome. It is true when the team must produce a runnable game or technical proof, and false for document, review or research-only outcomes. Every Epic criterion must have an owner. One Story may be a research experiment. Epic: " + JsonSerializer.Serialize(epic, PlanningJson),
-                value => BindSlices(epic, value), MaximumPlanningPageCharacters, token);
+                value => BindSlices(epic, value), token);
             if (saved is null) slices = (await SaveProgressiveStateAsync(sliceKey, slices, context, token)).Payload;
             var bound = BindSlices(epic, slices);
             for (var i = 0; i < bound.Count; i++)

@@ -1,6 +1,6 @@
 # Technical Director 6.16.0
 
-Victor can propose a certified project pipeline and check for active builds. [Release notes](releases/6.16.0.md)
+Planning accepts complete responses independently of checkpoint size. [Release notes](releases/6.15.46.md)
 
 Victor transfers acceptance criteria, verification requirements and dependencies to the surviving ticket when Gabriel identifies duplicates in an open Story revision. [Release notes](releases/6.15.32.md)
 
@@ -111,7 +111,10 @@ replacement entries before constructing the proposal. This preserves full requir
 work, hierarchy, dependencies and roles without model transcription. It never reports unperformed
 QA as passed. Install Director 5.0.3 or later before Producer 4.0.10 to recover a saved correction.
 
-Planning responses and durable checkpoint payloads allow 128,000 characters. Progressive planning saves a compact complete scope identity/dependency manifest, then separate detail pages of three increments and coverage pages of twelve approved source paragraphs. No outline is published until every page and source mapping validates. Restarts reuse immutable pages. Previously validated single-record outlines remain readable. Requires the matching platform operating-state/coordination limits. Generator failures report `[csweet.planning.generator]` as C-Sweet technical issues for manager-to-CEO code-correction escalation.
+Planning responses use the configured token budget. The SDK limits each operating-state record to
+128,000 serialized characters. Larger planning checkpoints use immutable chunks with a SHA-256
+digest. The agent publishes the reference last and verifies the chunks before resuming.
+Progressive planning saves a compact complete scope identity/dependency manifest, then separate detail pages of three increments and coverage pages of twelve approved source paragraphs. No outline is published until every page and source mapping validates. Restarts reuse immutable pages. Previously validated single-record outlines remain readable. Requires the matching platform operating-state/coordination limits. Generator failures report `[csweet.planning.generator]` as C-Sweet technical issues for manager-to-CEO code-correction escalation.
 
 Victor requests `compute.local-test-links.v1` at hiring or upgrade review so he can share browser
 test links without a separate approval for each instance. Core limits this permission to local
@@ -134,11 +137,9 @@ The tests run entirely in memory and require no C-Sweet instance or credentials.
 
 The installation settings **Maximum context-window tokens** (`maxContextWindowTokens`, default
 256,000) and **Maximum output tokens** (`maxOutputTokens`, default 32,000) set upper limits,
-including model reasoning. `SpecialistAgent.ResponseOptions` also caps production planning at
-32,000 tokens, documents/reviews at 8,192, and developer support/build selection at 4,096.
-Lower configured limits remain effective; existing installations set to 128,000 receive these
-task ceilings after upgrade. Ticket replies use a separate 2,048-token budget and default to
-120 words. These settings do not enlarge a model's actual context window or override the
+including model reasoning. Planning, feasibility, document, review and support requests use the
+configured output budget. Ticket replies use the same settings and default to 120 words.
+These settings do not enlarge a model's actual context window or override the
 provider's execution ceiling. The SDK's separate project-planning and aggregate-review protocols
 retain their existing budgets.
 

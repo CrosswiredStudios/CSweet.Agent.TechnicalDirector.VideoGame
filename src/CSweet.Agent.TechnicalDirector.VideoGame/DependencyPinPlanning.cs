@@ -19,8 +19,8 @@ public sealed partial class SpecialistAgent
 
     internal static PlanningOutput BindDependencyPins(PlanningOutput output)
     {
-        if (output.DependencyPins.Count > 16 || output.DependencyPins.Any(x => x is null || string.IsNullOrWhiteSpace(x.Package) ||
-            x.Package.Length > 100 || !Regex.IsMatch(x.ExactVersion ?? "", @"\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z")) ||
+        if (output.DependencyPins.Any(x => x is null || string.IsNullOrWhiteSpace(x.Package) ||
+            !Regex.IsMatch(x.ExactVersion ?? "", @"\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z")) ||
             output.DependencyPins.Select(x => x.Package).Distinct(StringComparer.OrdinalIgnoreCase).Count() != output.DependencyPins.Count)
             throw new InvalidOperationException("dependencyPins requires unique package names and concrete exact versions; ranges and future kickoff actions are unresolved.");
         var items = output.DeliveryItems.ToList();

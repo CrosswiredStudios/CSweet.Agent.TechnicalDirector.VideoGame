@@ -33,10 +33,11 @@ public sealed class DependencyPinPlanningTests
     public void Exact_pin_is_carried_into_engineering_brief_and_ranges_are_rejected()
     {
         var original = SpecialistAgent.PlanningContractExample();
-        var pinned = original with { DependencyPins = [new("phaser", "3.80.1")] };
+        var pins = Enumerable.Range(0, 17).Select(i => new SpecialistAgent.DependencyPin(new string('a', 101) + i, "3.80.1")).ToArray();
+        var pinned = original with { DependencyPins = pins };
         var output = SpecialistAgent.BindDependencyPins(pinned);
         Assert.Equal(output.DeliveryItems, SpecialistAgent.BindDependencyPins(output).DeliveryItems);
-        Assert.Contains(output.DeliveryItems, x => x.Description.Contains("dependency-pins.v1") && x.Description.Contains("3.80.1"));
+        Assert.Contains(output.DeliveryItems, x => x.Description.Contains("dependency-pins.v1") && x.Description.Contains("3.80.1") && x.Description.Contains(pins[^1].Package));
         Assert.Throws<InvalidOperationException>(() => SpecialistAgent.BindDependencyPins(original with { DependencyPins = [new("phaser", "^3.80.1")] }));
     }
 

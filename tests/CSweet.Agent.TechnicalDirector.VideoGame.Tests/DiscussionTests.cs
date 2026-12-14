@@ -8,6 +8,15 @@ namespace TicketConversations.Tests;
 
 public sealed class DiscussionTests
 {
+    [Fact]
+    public void Long_revision_preserves_the_full_reason_and_one_decision()
+    {
+        var reason = new string('x', 5501);
+        var reply = TaskRevisionComments.Format(JsonSerializer.Serialize(new { decision = "clarify", reason }));
+        Assert.Contains(reason, reply);
+        Assert.True(TaskRevisionComments.HasDecision(reply, TaskRevisionComments.ClarifyMarker));
+    }
+
     [Theory]
     [InlineData("reply", 1)]
     [InlineData("duplicate", 1)]
@@ -50,8 +59,8 @@ public sealed class DiscussionTests
         var hint = new Discussion.Hint(board, itemId, question.Id, scenario == "stale-event" ? 9 : 1, scenario != "informational");
         var message = new AgentEventEnvelope(Guid.NewGuid(), Guid.NewGuid(), Discussion.Changed,
             JsonSerializer.SerializeToElement(hint, new JsonSerializerOptions(JsonSerializerDefaults.Web)), DateTimeOffset.UtcNow, "test");
-        await Discussion.HandleAsync(message, context, Factory, default);
-        if (scenario == "duplicate") await Discussion.HandleAsync(message, context, Factory, default);
+        await Discussion.HandleAsync(message, context, Factory, new ChatOptions { MaxOutputTokens = 9000 }, default);
+        if (scenario == "duplicate") await Discussion.HandleAsync(message, context, Factory, new ChatOptions { MaxOutputTokens = 9000 }, default);
         Assert.Equal(expected, comments.Count(c => c.AuthorSubjectId == self));
         Assert.InRange(calls, 0, 1);
     }
@@ -65,7 +74,7 @@ public sealed class DiscussionTests
         var message = new AgentEventEnvelope(Guid.NewGuid(), Guid.NewGuid(), Discussion.Changed,
             JsonSerializer.SerializeToElement(hint), DateTimeOffset.UtcNow, "test");
         await Assert.ThrowsAsync<PlatformCapabilityException>(() => Discussion.HandleAsync(message, context,
-            _ => throw new InvalidOperationException("Must not call model"), default));
+            _ => throw new InvalidOperationException("Must not call model"), new ChatOptions(), default));
     }
 
     private sealed class Client(Action beforeAnswer) : IChatClient
@@ -73,10 +82,10 @@ public sealed class DiscussionTests
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             Assert.Contains("Which line", messages.Last().Text);
-            Assert.Equal(2048, options?.MaxOutputTokens);
+            Assert.Equal(9000, options?.MaxOutputTokens);
             Assert.Contains("Lead with the answer", messages.First().Text);
             beforeAnswer();
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Give the scene an explicit key and test that the control resolves it.")));
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Give the scene an explicit key and test that the control resolves it." + new string('x', 7501))));
         }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public object? GetService(Type serviceType, object? serviceKey = null) => null;

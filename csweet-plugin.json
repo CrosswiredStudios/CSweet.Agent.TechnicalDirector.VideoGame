@@ -1188,8 +1188,8 @@
       "required": true,
       "secret": false,
       "description": "Planning ceiling for Technical Director model requests; set this no higher than the selected model's real context window.",
-      "minimum": 32769,
-      "step": 1000,
+      "minimum": 2,
+      "step": 1,
       "defaultValue": 256000
     },
     {
@@ -1198,9 +1198,9 @@
       "label": "Maximum output tokens",
       "required": true,
       "secret": false,
-      "description": "Upper limit including reasoning. Task ceilings are 32000 for planning, 8192 for documents/reviews, and 4096 for support/build selection. Lower configured limits are respected.",
-      "minimum": 2048,
-      "step": 1000,
+      "description": "Maximum generated tokens including reasoning, subject to the provider and available context.",
+      "minimum": 1,
+      "step": 1,
       "defaultValue": 32000,
       "lessThanFieldKey": "maxContextWindowTokens"
     }

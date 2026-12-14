@@ -1,0 +1,12 @@
+{
+  "questions": [
+    {
+      "index": "0",
+      "disposition": "resolved",
+      "reason": "The recorded asset-strategy decision (c48ae231 revision 2, procedural) restates the production method the accepted sources already fix rather than changing it, so the next approved step is not blocked. The brief makes 'all graphics and all audio generated in code; no imported files' a hard owner constraint, the non-goals exclude imported asset files of any kind, the pitch scopes a full procedural asset pipeline, and the decision table records the same answer; the recorded decision adds a quality bar, licensing wording and a justification duty, none of which contradicts those. No externally authored media is required: the older brief wording that names sprites and tracks is satisfied by reproducible code-native generation (WebGL2/GLSL visual pipeline, Web Audio chiptune synth), and nothing in this decision drops a deliverable or a review — D1's statement of how the no-import rule is satisfied for graphics and audio (work 0), the palette-shift/title-card visuals inside the three-level slice (work 2), the procedural visual pass with its structured candidate comparison and readability contract (work 4), the code-synthesized reactive tracks with objective guardrails (work 5), and the packaged-build inspection proving zero imported asset files (work 7) all stay as written. The licensing line is answerable inside that scope because committed generator code plus the build-output check supplies declared project-use rights and provenance, and 'exact platform budgets' maps to the accepted per-effect juice budget and the Chromium-only target; no numeric frame-rate budget exists in accepted scope (smooth feel stays an observational judgement), so the quality bar adds no stricter gate and raises no conflict. For the artifact, the justification the decision asks for is a planning statement, not a new approval: code authorship of the render pipeline and synth stays with game-engineer under the stack constraints set in work 0, with art-direction and audio-design craft criteria carried in works 4 and 5, so separate specialist ownership is scoped to craft review rather than to authoring externally produced media.",
+      "evidenceIndexes": [63, 4, 12, 21, 42, 49, 51],
+      "workIndexes": [0, 2, 4, 5, 7],
+      "check": null
+    }
+  ]
+}

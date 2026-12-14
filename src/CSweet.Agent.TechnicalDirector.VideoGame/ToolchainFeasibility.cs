@@ -149,7 +149,7 @@ public sealed partial class SpecialistAgent
         var choiceCount = choices.GetArrayLength();
         return await ReadPlanningPageAsync<TechnicalFindings>(async (messages, type, ct) =>
         {
-            var options = ResponseOptions(ReviewOutputTokens);
+            var options = ResponseOptions();
             options.ResponseFormat = ChatResponseFormat.ForJsonSchema(PlanningResponseSchema(type), "technical_findings");
             return await client.GetResponseAsync(messages, options, ct);
         }, [new(ChatRole.User, reviewData)], "technical feasibility",
@@ -179,6 +179,6 @@ public sealed partial class SpecialistAgent
                 if (value.Findings is not { Length: > 0 } || value.BlockingRisks is null ||
                     value.Findings.Concat(value.BlockingRisks).Any(string.IsNullOrWhiteSpace))
                     throw new InvalidOperationException("Return concrete findings and a blockingRisks array with nonblank entries.");
-            }, 4096, token);
+            }, token);
     }
 }

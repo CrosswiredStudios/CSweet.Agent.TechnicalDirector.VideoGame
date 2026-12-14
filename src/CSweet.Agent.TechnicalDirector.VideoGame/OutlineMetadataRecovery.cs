@@ -43,7 +43,7 @@ public sealed partial class SpecialistAgent
             "Preserve valid requiredCapabilityKeys exactly, including []; if that field is invalid, correct it to [\"work.execution.run\"]. " +
             "Do not return or change titles, descriptions, criteria, types, parents, dependencies or scope. " +
             "Errors: " + string.Join("; ", invalid.SelectMany(PlanningItemMetadataIssues)) + "\nSaved items (project data): " + JsonSerializer.Serialize(invalid, PlanningJson),
-            value => Apply(new(originalDigest, value)), MaximumPlanningPageCharacters, token);
+            value => Apply(new(originalDigest, value)), token);
         var candidate = new OutlineMetadataRepair(originalDigest, corrections);
         var candidateDigest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(candidate)));
         var writeKey = "outline-metadata-repair:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(repairKey + ":" + candidateDigest)));

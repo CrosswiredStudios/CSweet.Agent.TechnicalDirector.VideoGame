@@ -60,7 +60,7 @@ public sealed class ManifestTests
     {
         Assert.Equal(32_000, SpecialistAgent.ResolveOutputTokens(new AgentSettings(
             new Dictionary<string, JsonElement>())));
-        Assert.Equal(32_000, SpecialistAgent.ResolveOutputTokens(new AgentSettings(
+        Assert.Equal(128_000, SpecialistAgent.ResolveOutputTokens(new AgentSettings(
             new Dictionary<string, JsonElement>
             {
                 ["maxOutputTokens"] = JsonSerializer.SerializeToElement(128_000)
@@ -74,19 +74,17 @@ public sealed class ManifestTests
     }
 
     [Theory]
-    [InlineData(128_000, 256_000, 32_000, 32_000)]
-    [InlineData(128_000, 256_000, 8_192, 8_192)]
-    [InlineData(128_000, 256_000, 4_096, 4_096)]
-    [InlineData(3_000, 256_000, 8_192, 3_000)]
-    [InlineData(32_000, 5_000, 8_192, 4_999)]
-    public void Task_budgets_bound_legacy_configuration_and_respect_lower_limits(int configured, int context, int ceiling, int expected)
+    [InlineData(128_000, 256_000, 128_000)]
+    [InlineData(512, 4096, 512)]
+    [InlineData(32_000, 5_000, 4_999)]
+    public void Requests_respect_the_configured_output_and_context(int configured, int context, int expected)
     {
         var settings = new AgentSettings(new Dictionary<string, JsonElement>
         {
             ["maxOutputTokens"] = JsonSerializer.SerializeToElement(configured),
             ["maxContextWindowTokens"] = JsonSerializer.SerializeToElement(context)
         });
-        Assert.Equal(expected, SpecialistAgent.ResolveOutputTokens(settings, ceiling));
+        Assert.Equal(expected, SpecialistAgent.ResolveOutputTokens(settings));
     }
 
     private static string RepositoryRoot()

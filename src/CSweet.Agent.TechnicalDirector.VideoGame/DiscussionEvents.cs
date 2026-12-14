@@ -11,12 +11,12 @@ public sealed partial class SpecialistAgent
             Settings.GetGuid("llmProviderId") ?? throw new InvalidOperationException("Configure a discussion provider."), Settings.GetString("llmModel"))));
 
     private Task RecoverDiscussionAsync(AgentRuntimeContext context, CancellationToken token) =>
-        Discussion.RecoverAsync(context, ct => DiscussionClientAsync(context, ct), token);
+        Discussion.RecoverAsync(context, ct => DiscussionClientAsync(context, ct), ResponseOptions(), token);
     public override async Task HandleEventAsync(AgentEventEnvelope message, AgentRuntimeContext context, CancellationToken token)
     {
         if (message.EventType == Discussion.Changed)
         {
-            await Discussion.HandleAsync(message, context, ct => DiscussionClientAsync(context, ct), token);
+            await Discussion.HandleAsync(message, context, ct => DiscussionClientAsync(context, ct), ResponseOptions(), token);
             return;
         }
         if (message.EventType is ResourceCapabilities.Changed or CSweet.Agent.SDK.Compute.ComputeEvents.Changed or CSweet.Agent.SDK.Compute.ComputeEvents.Available or CSweet.WorkManagement.Contracts.WorkDeliveryCapabilities.Changed)

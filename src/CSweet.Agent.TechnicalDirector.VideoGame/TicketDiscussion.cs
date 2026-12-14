@@ -31,10 +31,10 @@ internal static class Discussion
     }
 
     internal static async Task HandleAsync(AgentEventEnvelope message, AgentRuntimeContext context,
-        Func<CancellationToken, Task<IChatClient>> clientFactory, CancellationToken token)
+        Func<CancellationToken, Task<IChatClient>> clientFactory, ChatOptions options, CancellationToken token)
     {
         var hint = message.Data.Deserialize<Hint>(Json) ?? throw new JsonException("Missing discussion hint.");
-        if (hint.RequiresResponse) await RespondAsync(hint, context, clientFactory, token);
+        if (hint.RequiresResponse) await RespondAsync(hint, context, clientFactory, options, token);
         // Informational changes are read on the next assigned turn; only directed requests spend a model turn.
     }
 
@@ -44,7 +44,7 @@ internal static class Discussion
             c.CausationId == Correlation(question.Id, question.Revision));
 
     private static async Task RespondAsync(Hint hint, AgentRuntimeContext context,
-        Func<CancellationToken, Task<IChatClient>> clientFactory, CancellationToken token)
+        Func<CancellationToken, Task<IChatClient>> clientFactory, ChatOptions options, CancellationToken token)
     {
         if (context.Identity is null || !Guid.TryParse(context.InstallationId, out var self)) return;
         var item = await context.Platform.Work.ReadItemAsync(new(hint.BoardId, hint.ItemId), token);
@@ -62,16 +62,15 @@ internal static class Discussion
                 "A discussion reply cannot approve work, waive criteria, assign work or claim unperformed validation. " +
                 "Lead with the answer, then the next action or missing evidence. Default to at most 120 words; " +
                 "use more only when requested or necessary for a precise technical answer. Do not repeat the ticket, " +
-                "logs, your responsibilities or a closing recap. Keep the reply under 6000 characters." +
+                "logs, your responsibilities or a closing recap." +
                 (revisionRequested ? "\n" + TaskRevisionComments.Instructions : "")),
             new ChatMessage(ChatRole.User, JsonSerializer.Serialize(new { item, question,
                 discussion = thread.OrderBy(c => c.CreatedAt).TakeLast(20),
                 execution = execution?.Items.SingleOrDefault(i => i.WorkItemId == item.Id) }, Json))
-        ], new ChatOptions { MaxOutputTokens = 2048 }, token);
+        ], options, token);
         var body = response.Text?.Trim();
         if (string.IsNullOrWhiteSpace(body)) throw new InvalidOperationException("The discussion response was empty.");
         if (revisionRequested) body = TaskRevisionComments.Format(body);
-        if (body.Length > 7500) throw new InvalidOperationException("The discussion response exceeded the comment limit.");
         // Revalidate edits, deletion and an already-delivered duplicate immediately before writing.
         thread = await ReadAsync(hint.BoardId, hint.ItemId, context, token);
         if (!thread.Any(c => c.Id == question.Id && c.Revision == question.Revision) ||
@@ -85,9 +84,9 @@ internal static class Discussion
     // Bounded fallback for missed notifications/reconnect. Rotate across current project tickets;
     // durable events remain the normal wake mechanism. Every read is grant-governed.
     internal static async Task RecoverAsync(AgentRuntimeContext context,
-        Func<CancellationToken, Task<IChatClient>> clientFactory, CancellationToken token)
+        Func<CancellationToken, Task<IChatClient>> clientFactory, ChatOptions options, CancellationToken token)
     {
-        try { await RecoverCoreAsync(context, clientFactory, token); }
+        try { await RecoverCoreAsync(context, clientFactory, options, token); }
         catch (PlatformCapabilityException error) when (error.Code is PlatformCapabilityErrorCode.Denied or PlatformCapabilityErrorCode.NotFound)
         {
             // A team move or revoked grant must not prevent unrelated attention work.
@@ -96,7 +95,7 @@ internal static class Discussion
     }
 
     private static async Task RecoverCoreAsync(AgentRuntimeContext context,
-        Func<CancellationToken, Task<IChatClient>> clientFactory, CancellationToken token)
+        Func<CancellationToken, Task<IChatClient>> clientFactory, ChatOptions options, CancellationToken token)
     {
         if (context.Identity?.AssignedProject?.BoardId is not { } boardId || !Guid.TryParse(context.InstallationId, out var self)) return;
         var board = await context.Platform.Work.ReadBoardAsync(boardId, token);
@@ -108,7 +107,7 @@ internal static class Discussion
             var item = items[(start + offset) % items.Length];
             var thread = await ReadAsync(boardId, item.Id, context, token);
             foreach (var question in thread.Where(c => NeedsReply(c, thread, context.Identity.DisplayName, self)).Take(2))
-                await RespondAsync(new(boardId, item.Id, question.Id, question.Revision, true), context, clientFactory, token);
+                await RespondAsync(new(boardId, item.Id, question.Id, question.Revision, true), context, clientFactory, options, token);
         }
     }
 }
