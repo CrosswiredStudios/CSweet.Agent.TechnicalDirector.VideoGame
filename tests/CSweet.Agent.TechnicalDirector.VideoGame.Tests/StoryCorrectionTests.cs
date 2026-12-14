@@ -7,6 +7,37 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 public sealed partial class ProgressivePlanningTests
 {
     [Fact]
+    public async Task Targeted_return_requires_one_group_per_ticket_and_preserves_combined_verification()
+    {
+        var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["Verify both sections in the recorded decision."] };
+        var record = new SpecialistAgent.StoryTaskDraft("Record licenses", "Publish the license list",
+            VideoGameWorkItemTypeKeys.Task, VideoGameRoleKeys.Engineer, [], [], [], ["Record covers the inputs."], "none", [], [], []);
+        var verify = record with { Title = "Publish decision", Description = "Verify the earlier section.",
+            StoryCriterionIndexes = [0], AdditionalCriteria = [], EarlierTaskIndexes = [0] };
+        int calls = 0;
+        var result = await SpecialistAgent.ReviewSegmentationAsync((messages, type, _) => {
+            string answer;
+            if (type == typeof(SpecialistAgent.OutcomeRouting))
+            {
+                Assert.Contains(messages, m => m.Text!.Contains("Assign authorship of each section once"));
+                answer = """{"routes":[{"consumer":1,"inputs":[0]}],"checkOwners":[1]}""";
+            }
+            else if (++calls == 1) answer = """{"groups":[[]]}""";
+            else
+            {
+                Assert.Contains(messages, m => m.Text!.Contains("Return exactly 1 groups"));
+                answer = """{"groups":[[{"title":"Publish decision","test":"Read back the accumulated revision.","browserVerification":"none","observeInteraction":false}]]}""";
+            }
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer)) { FinishReason = ChatFinishReason.Stop });
+        }, [], new([record, verify]), value => SpecialistAgent.BindStoryTasks(value, story, []), default,
+            new Dictionary<int,string> { [1] = "Verify the earlier license list without rewriting it." });
+        Assert.Equal(2, calls);
+        Assert.Equal(result.Items[0].ProposalKey, Assert.Single(result.Items[1].DependencyProposalKeys));
+        Assert.Contains(story.AcceptanceCriteria[0], result.Items[1].AcceptanceCriteria);
+        Assert.Empty(result.Items[0].DependencyProposalKeys);
+    }
+
+    [Fact]
     public async Task Unsplit_story_rejects_a_cycle_then_orders_a_later_missing_input()
     {
         var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["View the recorded results"] };

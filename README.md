@@ -1,4 +1,6 @@
-# Technical Director 6.18.0
+# Technical Director 6.18.1
+
+Planning separates ownership of earlier document sections from verification of the combined revision. Targeted corrections report the expected number of replacement groups. [Release notes](releases/6.18.1.md)
 
 Planning accepts complete responses independently of checkpoint size. [Release notes](releases/6.15.46.md)
 

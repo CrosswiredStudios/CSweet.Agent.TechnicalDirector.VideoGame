@@ -82,7 +82,7 @@ public sealed partial class SpecialistAgent
             OutcomeInventory ExpandCorrections(OutcomeInventory value)
             {
                 if (value.Groups.Count != targets.Length || value.Groups.Any(g => g is not { Count: > 0 }))
-                    throw new InvalidOperationException("Supply at least one replacement per returned ticket in order.");
+                    throw new InvalidOperationException($"Return exactly {targets.Length} groups in ticket order, each containing at least one replacement. Received {value.Groups.Count} groups. Every replacement needs title, test, browserVerification and observeInteraction.");
                 var groups = sources.Select(_ => (IReadOnlyList<OutcomePart>)Array.Empty<OutcomePart>()).ToArray();
                 for (int i = 0; i < targets.Length; i++)
                 {
@@ -97,7 +97,7 @@ public sealed partial class SpecialistAgent
             var edits = await ReadPlanningPageAsync<OutcomeInventory>(generate, [.. taskMessages,
                 new(ChatRole.User, "Tickets returned by the Producer: " + JsonSerializer.Serialize(targets.Select(i =>
                     new { original = sources[i], correction = corrections[i], localAcceptance = draft.Tasks[i].AdditionalCriteria.Select((text, index) => new { index, text }) }), PlanningJson))], "targeted ticket revisions",
-                "Revise only the returned tickets. " + reviewPolicy + " Return groups in the supplied ticket order. Give one replacement for a corrected single outcome, or several for a real bundle. If ownership changes, set accountableRoleKey on the replacement to the role responsible for the corrected outcome. Otherwise omit it to keep the existing owner. For a static shell, verify restore, build and launch of that shell; keep rendering and gameplay proof on their owning tasks. If the correction supersedes a localAcceptance check, put its index in replacedAdditionalCriterionIndexes on the part whose test replaces it. Preserve all applicable requirements; approved Story criteria and planning checks are retained separately.",
+                "Revise only the returned tickets. " + reviewPolicy + " Return one nonempty group for each returned ticket in the supplied order, including when only its inputs need correcting. Exclude untouched siblings. Each replacement requires title, test, browserVerification and observeInteraction. Give one replacement for a corrected single outcome, or several for a real bundle. If ownership changes, set accountableRoleKey on the replacement to the role responsible for the corrected outcome. Otherwise omit it to keep the existing owner. For a static shell, verify restore, build and launch of that shell; keep rendering and gameplay proof on their owning tasks. If the correction supersedes a localAcceptance check, put its index in replacedAdditionalCriterionIndexes on the part whose test replaces it. Preserve all applicable requirements; approved Story criteria and planning checks are retained separately.",
                 value => ValidateInventory(ExpandCorrections(value)), token, includeRejectedDraft: true);
             inventory = ExpandCorrections(edits);
         }
@@ -209,7 +209,9 @@ public sealed partial class SpecialistAgent
             Omit empty rows and edges already listed under existingInputs. Return routes:[] when no additions are needed. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.
             Return checkOwners: one leaf index per supplied check, in check order.
             Put each compound check on the downstream result that can verify the integrated prior work. Verification does not reassign
-            its prerequisites' implementation to that ticket. For interactive checks, choose a sourceEvidenceOwners index
+            its prerequisites' implementation to that ticket. For a document revision, a requirement on the accumulated
+            document can be verified by reading earlier sections. Assign authorship of each section once. A named
+            downstream consumer or an excluded sibling is not an input unless it supplies something this leaf needs. For interactive checks, choose a sourceEvidenceOwners index
             or a downstream verifier with the required browser mode. A split successor can inherit its source's observation mode.
             """ + (corrections == null ? "" : " Apply the supplied Producer corrections to these routes. A corrected ticket can require a later-listed output. Use its supplied index and keep dependencies acyclic. The platform orders tickets for execution. If a correction makes an old input unnecessary for a returned consumer, omit that edge and report it in obsoleteInputs [{consumerSource,inputSource,reason}]. Use the source numbers from affectedDependencies. Keep other required relations. Use reviewedKey to interpret the Producer's ticket references."), routing => {
                 if (routing.CheckOwners.Count != movableChecks.Length ||
