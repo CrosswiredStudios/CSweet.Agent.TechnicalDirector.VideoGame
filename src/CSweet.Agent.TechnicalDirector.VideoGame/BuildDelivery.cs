@@ -74,6 +74,8 @@ public sealed partial class SpecialistAgent
             throw new InvalidOperationException("The build requires an exact lowercase Git SHA.");
         if (setup.RepositoryId is not { } repository || item.Delivery?.RepositoryId != repository)
             throw new InvalidOperationException("The merged item's repository does not match the owned repository.");
+        var pipeline = await context.Platform.Pipelines.ReadAsync(setup.WorkstreamId, token);
+        if (pipeline.Definitions.Any(d => d.RepositoryId == repository && d.Status == "Active")) return;
         var key = $"game-build:{setup.WorkstreamId:N}:{merge.Id:N}";
         var saved = await context.Platform.ReadOperatingStateAsync<BuildPlan>(key, token);
         if (saved is null)
@@ -92,13 +94,18 @@ public sealed partial class SpecialistAgent
             BuildConfigurationValidator.ValidateSchema(recipe.ConfigurationSchema);
             BuildConfigurationValidator.Validate(choice.Configuration, recipe.ConfigurationSchema);
             var plan = new BuildPlan(new(setup.WorkstreamId, setup.TeamId, choice.DefinitionId, choice.ProviderId,
-                repository, commit, choice.RecipeKey, choice.TargetKey, choice.Configuration, 3, key), adapter.Definition.DefinitionDigest, choice.PreviewMode);
+                repository, commit, choice.RecipeKey, choice.TargetKey, choice.Configuration, 3, key), adapter.Definition.DefinitionDigest,
+                choice.PreviewMode ?? (choice.TargetKey == "web" && adapter.Definition.PreviewModes.Contains("live-web") ? "live-web" : null));
             saved = await new RevisionSafeProjectState(context.Platform).MergeAsync<BuildPlan>(key,
                 "video-game.build-delivery.v1", 1, current => current ?? plan, new Dictionary<string, string>(), $"{key}:plan", token);
         }
         var request = saved.Payload.Request;
         if (request.SourceRevision != commit || request.RepositoryId != repository || request.WorkstreamId != setup.WorkstreamId || request.TeamId != setup.TeamId)
             throw new InvalidOperationException("The saved build plan no longer matches the governed merge.");
+        if (pipeline.Definitions.Count == 0)
+            await context.Platform.Pipelines.ProposeAsync(new(setup.WorkstreamId, repository,
+                new(request.ToolchainDefinitionId, request.ProviderInstallationId, request.RecipeKey, request.TargetKey, request.Configuration),
+                saved.Payload.PreviewMode switch { "live-web" => "dist", "web-static" => ".", _ => null }, 0), token);
         var build = await context.Platform.RequestBuildAsync(request, token);
         if (build.WorkstreamId != request.WorkstreamId || build.RepositoryId != repository || build.SourceRevision != commit ||
             build.ToolchainDefinitionId != request.ToolchainDefinitionId || build.ProviderInstallationId != request.ProviderInstallationId ||

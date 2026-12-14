@@ -19,7 +19,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.15.45",
+  "version": "6.16.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -748,6 +748,8 @@
     }
   ],
   "requires": [
+    {"name": "platform.pipeline.propose.v1", "scope": "organization", "purpose": "Propose a reviewed certified pipeline for an assigned repository.", "modelVisible": false},
+    {"name": "platform.pipeline.read.v1", "scope": "organization", "purpose": "Check pipeline status and environment evidence in assigned projects.", "modelVisible": false},
     {
       "name": "work.delivery.read.v1",
       "scope": "organization",

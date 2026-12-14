@@ -85,6 +85,10 @@ public sealed class BuildDeliveryTests
             .RegisterCapability<ReadToolchainCatalogV2Request, IReadOnlyList<EligibleToolchainAdapter>>(PlatformCapabilities.ToolchainCatalogRead,
                 (_, _) => Task.FromResult<IReadOnlyList<EligibleToolchainAdapter>>([new(definition,
                     new(definitionId, providerId, Guid.NewGuid(), "linux-x64", "image", now, now.AddDays(1), true))]))
+            .RegisterCapability<ReadProjectPipeline, ProjectPipelineSnapshot>(ProjectPipelineCapabilities.Read,
+                (r, _) => Task.FromResult(new ProjectPipelineSnapshot(r.WorkstreamId, [], [], null, null, null, 0)))
+            .RegisterCapability<ProposeProjectPipeline, PipelineDefinition>(ProjectPipelineCapabilities.Propose,
+                (r, _) => Task.FromResult(new PipelineDefinition(r.RepositoryId, 1, "Proposed", r.Build, r.WebRoot)))
             .RegisterCapability<RequestBuildV2Request, DeliveryBuildV2>(PlatformCapabilities.BuildRequest,
                 (request, _) => { requests.Add(request); Assert.NotNull(state);
                     if (scenario == "lost-response" && requests.Count == 1) throw new IOException("Lost response");
