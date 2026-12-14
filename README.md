@@ -1,4 +1,4 @@
-# Technical Director 6.17.0
+# Technical Director 6.18.0
 
 Planning accepts complete responses independently of checkpoint size. [Release notes](releases/6.15.46.md)
 

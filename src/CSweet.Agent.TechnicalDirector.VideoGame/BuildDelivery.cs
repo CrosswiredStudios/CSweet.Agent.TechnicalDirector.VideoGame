@@ -75,7 +75,8 @@ public sealed partial class SpecialistAgent
         if (setup.RepositoryId is not { } repository || item.Delivery?.RepositoryId != repository)
             throw new InvalidOperationException("The merged item's repository does not match the owned repository.");
         var pipeline = await context.Platform.Pipelines.ReadAsync(setup.WorkstreamId, token);
-        if (pipeline.Definitions.Any(d => d.RepositoryId == repository && d.Status == "Active")) return;
+        if (pipeline.Readiness != null || pipeline.Definitions.Any(d => d.RepositoryId == repository &&
+            d.Status is "Active" or "Paused" or "Proposed")) return;
         var key = $"game-build:{setup.WorkstreamId:N}:{merge.Id:N}";
         var saved = await context.Platform.ReadOperatingStateAsync<BuildPlan>(key, token);
         if (saved is null)

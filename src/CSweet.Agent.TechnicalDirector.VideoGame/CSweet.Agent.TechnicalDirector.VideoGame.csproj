@@ -1,12 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <Version>6.17.0</Version>
+    <Version>6.18.0</Version>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="CSweet.WorkManagement.Contracts" Version="5.16.1" />
-    <PackageReference Include="CSweet.Agent.SDK" Version="5.57.1" Condition="'$(UseLocalCSweetAgentSdk)' != 'true'" />
+    <PackageReference Include="CSweet.WorkManagement.Contracts" Version="5.17.0" />
+    <PackageReference Include="CSweet.Agent.SDK" Version="5.58.0" Condition="'$(UseLocalCSweetAgentSdk)' != 'true'" />
     <ProjectReference Include="$(CSweetAgentSdkRepositoryRoot)/src/CSweet.Agent.SDK/CSweet.Agent.SDK.csproj" Condition="'$(UseLocalCSweetAgentSdk)' == 'true'" />
     <PackageReference Include="CSweet.Agent.SDK.VideoGame.Contracts" Version="2.0.0" />
   </ItemGroup>

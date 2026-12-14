@@ -19,7 +19,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.17.0",
+  "version": "6.18.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -38,6 +38,44 @@
     "maximumVersion": "2.x"
   },
   "provides": [
+    {
+      "name": "work.pipeline.assess.v1",
+      "description": "Assess certified project builds and propose a compatible recipe for explicit owner approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repositoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assessmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "buildTerms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "workstreamId",
+          "repositoryId",
+          "assessmentId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "executionTimeoutSeconds": 120,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    },
     {
       "name": "work.execution.build-readiness.v1",
       "description": "Handle assigned release build-readiness using certified exact-candidate provider builds; no deployment or public release authority.",
