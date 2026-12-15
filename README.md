@@ -1,6 +1,8 @@
-# Technical Director 6.18.2
+# Technical Director 6.19.0
 
-Planning separates ownership of earlier document sections from verification of the combined revision. Targeted corrections report the expected number of replacement groups. [Release notes](releases/6.18.2.md)
+Reply to direct messages, including a fallback when inference is unavailable. Recommend a single retry for transient failures, source repair for failed builds with actionable diagnostics, or review for exceptions. Recovery preserves the approved toolchain and independent QA.
+
+Planning separates ownership of earlier document sections from verification of the combined revision. Targeted corrections report the expected number of replacement groups. [Release notes](releases/6.19.0.md)
 
 Planning accepts complete responses independently of checkpoint size. [Release notes](releases/6.15.46.md)
 

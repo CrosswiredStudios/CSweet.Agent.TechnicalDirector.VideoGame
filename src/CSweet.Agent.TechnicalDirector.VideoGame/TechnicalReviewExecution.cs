@@ -10,6 +10,8 @@ public sealed partial class SpecialistAgent
     protected override async Task<AgentWorkResult> ExecuteCapabilityCoreAsync(
         AgentCapabilityRequest request, AgentRuntimeContext context, CancellationToken token)
     {
+        if (request.Capability == ProjectPipelineCapabilities.Diagnose)
+            return AgentWorkResult.Success(new PipelineRecovery(Diagnose(DeserializePayload<PipelineFailure>(request.Arguments))));
         if (request.Capability != WorkManagementCapabilityNames.ExecutionRun)
             return await base.ExecuteCapabilityCoreAsync(request, context, token);
         var assignment = DeserializePayload<WorkExecutionAssignment>(request.Arguments);

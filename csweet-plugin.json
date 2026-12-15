@@ -19,7 +19,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.18.2",
+  "version": "6.19.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -38,6 +38,23 @@
     "maximumVersion": "2.x"
   },
   "provides": [
+    {
+      "name": "work.pipeline.diagnose.v1",
+      "description": "Recommend recovery for an assigned failed build.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boardId": {"type": "string", "format": "uuid"},
+          "runId": {"type": "string", "format": "uuid"},
+          "buildId": {"type": "string", "format": "uuid"}
+        },
+        "required": ["boardId", "runId", "buildId"]
+      },
+      "outputSchema": {"type": "object"},
+      "executionTimeoutSeconds": 120,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    },
     {
       "name": "work.pipeline.assess.v1",
       "description": "Assess certified project builds and propose a compatible recipe for explicit owner approval.",
