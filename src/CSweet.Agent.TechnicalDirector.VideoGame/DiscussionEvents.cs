@@ -14,6 +14,11 @@ public sealed partial class SpecialistAgent
         Discussion.RecoverAsync(context, ct => DiscussionClientAsync(context, ct), ResponseOptions(), token);
     public override async Task HandleEventAsync(AgentEventEnvelope message, AgentRuntimeContext context, CancellationToken token)
     {
+        if (message.EventType == CommunicationEvents.MessageReceived)
+        {
+            await ReplyAsync(message, context, token);
+            return;
+        }
         if (message.EventType == Discussion.Changed)
         {
             await Discussion.HandleAsync(message, context, ct => DiscussionClientAsync(context, ct), ResponseOptions(), token);
