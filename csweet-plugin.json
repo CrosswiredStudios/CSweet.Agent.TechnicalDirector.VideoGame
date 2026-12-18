@@ -19,7 +19,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.19.0",
+  "version": "6.21.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -803,7 +803,8 @@
     }
   ],
   "requires": [
-    {"name": "platform.pipeline.propose.v1", "scope": "organization", "purpose": "Propose a reviewed certified pipeline for an assigned repository.", "modelVisible": false},
+    {"name": "platform.pipeline.software.v1", "scope": "organization", "purpose": "Review exact software only under explicit owner delegation.", "modelVisible": false},
+    {"name": "platform.pipeline.propose.v1", "scope": "organization", "purpose": "Propose a repository pipeline or a retained recipe for assigned work.", "modelVisible": false},
     {"name": "platform.pipeline.read.v1", "scope": "organization", "purpose": "Check pipeline status and environment evidence in assigned projects.", "modelVisible": false},
     {
       "name": "work.delivery.read.v1",
@@ -1206,6 +1207,7 @@
   ],
   "events": {
     "subscribes": [
+      "com.csweet.pipeline.changed.v1",
       "com.csweet.work.item.discussion.changed.v1",
       "com.csweet.calendar.reminder-due.v1",
       "com.csweet.work.personal-todo.available.v1",

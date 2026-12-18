@@ -43,6 +43,7 @@ public sealed class BuildDeliveryTests
     }
 
     [Theory]
+    [InlineData("repository")]
     [InlineData("Succeeded")]
     [InlineData("completed-sprint-attention")]
     [InlineData("Queued")]
@@ -74,6 +75,7 @@ public sealed class BuildDeliveryTests
         AgentOperatingStateResponse? state = scenario == "completed-sprint-attention" ? State($"game-build:{stream:N}:{stageId:N}",
             new SpecialistAgent.BuildPlan(new(stream, team, definitionId, providerId, repository, sha, "release", "browser",
                 JsonSerializer.SerializeToElement(new { }), 3, $"game-build:{stream:N}:{stageId:N}"), "digest", "web-static")) : null;
+        PipelineDefinition? proposed = null;
         var requests = new List<RequestBuildV2Request>(); var previews = new List<CreatePreviewV2Request>();
         var selections = 0; var comments = new List<CommentOnWorkItemRequest>();
         var runtime = new AgentTestRuntime()
@@ -86,9 +88,10 @@ public sealed class BuildDeliveryTests
                 (_, _) => Task.FromResult<IReadOnlyList<EligibleToolchainAdapter>>([new(definition,
                     new(definitionId, providerId, Guid.NewGuid(), "linux-x64", "image", now, now.AddDays(1), true))]))
             .RegisterCapability<ReadProjectPipeline, ProjectPipelineSnapshot>(ProjectPipelineCapabilities.Read,
-                (r, _) => Task.FromResult(new ProjectPipelineSnapshot(r.WorkstreamId, [], [], null, null, null, 0)))
+                (r, _) => Task.FromResult(new ProjectPipelineSnapshot(r.WorkstreamId, proposed?.Execution == null ? [] : [proposed], [], null, null, null, 0)
+                { PlannedBuild = scenario == "repository" ? null : new(definitionId, providerId, "release", "browser", JsonSerializer.SerializeToElement(new { })) }))
             .RegisterCapability<ProposeProjectPipeline, PipelineDefinition>(ProjectPipelineCapabilities.Propose,
-                (r, _) => Task.FromResult(new PipelineDefinition(r.RepositoryId, 1, "Proposed", r.Build, r.WebRoot)))
+                (r, _) => Task.FromResult(proposed = new PipelineDefinition(r.RepositoryId, 1, "Proposed", r.Build, r.WebRoot) { Execution = r.Execution }))
             .RegisterCapability<RequestBuildV2Request, DeliveryBuildV2>(PlatformCapabilities.BuildRequest,
                 (request, _) => { requests.Add(request); Assert.NotNull(state);
                     if (scenario == "lost-response" && requests.Count == 1) throw new IOException("Lost response");
@@ -133,6 +136,14 @@ public sealed class BuildDeliveryTests
         }
         if (scenario == "lost-response") await Assert.ThrowsAsync<IOException>(Run);
         await Run(); await Run();
+        if (scenario == "repository")
+        {
+            Assert.Equal(0, selections);
+            Assert.NotNull(proposed?.Execution);
+            Assert.Null(proposed.Build);
+            Assert.Empty(requests);
+            return;
+        }
         Assert.Equal(scenario == "completed-sprint-attention" ? 0 : 1, selections);
         Assert.All(requests, request => { Assert.Equal(sha, request.SourceRevision); Assert.Equal(repository, request.RepositoryId);
             Assert.Equal(requests[0].IdempotencyKey, request.IdempotencyKey); });

@@ -111,7 +111,8 @@ public sealed partial class SpecialistAgent
             var reviewData = JsonSerializer.Serialize(new { acceptedPitch = revision.Content, technicalDecision = stack, input.TargetKeys,
                 recipes = choices.Select((key, index) => new { index, targets = targetOptions[index], environments = eligible
                     .Where(x => x.Definition.Recipes.Any(r => r.Key == key && input.TargetKeys.All(r.TargetKeys.Contains)))
-                    .Select(x => ToolchainReviewContext.Describe(x, key)) }) });
+                    .Select(x => new { environment = ToolchainReviewContext.Describe(x, key),
+                        projectRequirements = x.Definition.Recipes.Single(r => r.Key == key).ProjectRequirements }) }) });
             var review = await assess(reviewData, context, token);
             var selected = choices.Length == 1 ? 0 : review.RecipeIndex;
             if (selected is not int index || index < 0 || index >= choices.Length)

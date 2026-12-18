@@ -63,7 +63,8 @@ public sealed class ToolchainFeasibilityTests
         var now = DateTimeOffset.UtcNow;
         var definition = new ToolchainAdapterDefinition((Guid)offered["Id"]!, "node-typescript.v1", 1, "Node", "pkg", "1",
             (string)offered["DefinitionDigest"]!, [new("phaser.web-2d.v1", ["build"], ["web"], JsonSerializer.SerializeToElement(new {}),
-                ["office.windows-x64.node-24.v1", "office.linux-x64.node-24.v1"], [])],
+                ["office.windows-x64.node-24.v1", "office.linux-x64.node-24.v1"], [])
+                { ProjectRequirements = ["Include a web app manifest."] }],
             JsonSerializer.SerializeToElement(new { node = "24" }), JsonSerializer.SerializeToElement(new {}), [], [], now);
         if (choose) definition = definition with { Recipes = [.. definition.Recipes, definition.Recipes[0] with { Key = "zeta.runtime" }] };
         var adapter = new EligibleToolchainAdapter(definition, new(definition.Id, (Guid)offered["ProviderInstallationId"]!,
@@ -90,6 +91,7 @@ public sealed class ToolchainFeasibilityTests
                 Assert.Contains(pitch, data);
                 Assert.Contains("node-24", data);
                 Assert.Contains("supportedBuildEnvironmentAlternatives", data);
+                Assert.Contains("Include a web app manifest.", data);
                 Assert.Contains("supported alternatives, not a requirement to provision all operating systems", data);
                 Assert.DoesNotContain("RequiredEnvironmentProfileKeys", data);
                 if (scenario == "retained-shardfall-risk")
