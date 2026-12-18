@@ -1,4 +1,10 @@
-# Technical Director 6.19.0
+# Technical Director 6.21.0
+
+The Technical Director can propose a repository pipeline without a provider.
+For teams retaining an explicit recipe, adaptive planning matches the existing
+binding to that recipe. The planner assigns each outstanding project requirement to one task, using
+the existing planning checks and acceptance criteria. Certification checks stay with the provider.
+[Release notes](releases/6.21.0.md)
 
 Reply to direct messages, including a fallback when inference is unavailable. Recommend a single retry for transient failures, source repair for failed builds with actionable diagnostics, or review for exceptions. Recovery preserves the approved toolchain and independent QA.
 
@@ -381,3 +387,10 @@ The shared SDK reads exact accepted source revisions with SHA-256 checks for bot
 ## Project pipelines (6.16.0)
 
 Propose certified build configurations for owner approval and read current project pipeline status. Review `platform.pipeline.propose.v1`, `platform.pipeline.read.v1` when updating the installation.
+
+### Project pipelines and software decisions
+
+The agent can assess a repository pipeline without a plugin. The
+`com.csweet.pipeline.changed.v1` event prompts an authorized current-state read
+through `platform.pipeline.software.v1`. Only an explicit project delegation
+permits decisions. Missing model configuration returns a pending decision to the owner.

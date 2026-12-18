@@ -13,6 +13,12 @@ public sealed class ManifestTests
         var root = RepositoryRoot();
         var path = Path.Combine(root, "csweet-plugin.json");
 
+        using var document = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(path));
+        string? Scope(string name) => Assert.Single(document.RootElement.GetProperty("requires").EnumerateArray(),
+            item => item.GetProperty("name").GetString() == name).GetProperty("scope").GetString();
+        Assert.Equal("organization", Scope("platform.pipeline.software.v1"));
+        Assert.Equal("workstream", Scope("compute.provision.v1"));
+        Assert.Equal("workstream", Scope("compute.execute.v1"));
         var manifest = await AgentManifestLoader.LoadAsync(path, CancellationToken.None);
         Assert.Equal("OnDemand", manifest.Runtime.DefaultActivationMode);
         var agent = new SpecialistAgent();

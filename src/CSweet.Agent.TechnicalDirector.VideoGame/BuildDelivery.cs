@@ -81,6 +81,12 @@ public sealed partial class SpecialistAgent
         var saved = await context.Platform.ReadOperatingStateAsync<BuildPlan>(key, token);
         if (saved is null)
         {
+            if (pipeline.PlannedBuild == null)
+            {
+                await context.Platform.Pipelines.ProposeAsync(new(setup.WorkstreamId, repository, null, ".",
+                    pipeline.Definitions.Select(x => x.Revision).DefaultIfEmpty().Max()) { Execution = new() }, token);
+                return;
+            }
             var catalog = await context.Platform.ReadEligibleToolchainsAsync(new(RequiredOperations: ["build"]), token);
             if (catalog.Count == 0) throw new InvalidOperationException("No certified build toolchain with compatible execution capacity is available.");
             var choice = await select(new(item, catalog), context, token);
