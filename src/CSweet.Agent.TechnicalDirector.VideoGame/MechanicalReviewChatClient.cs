@@ -147,6 +147,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                     "Distinguish an indirect measurement from a missing measurement. Do not infer absence from a partial diff or a helper's early return. " +
                     "Inspect every acceptance case even after finding a blocker. Resolve contradicted findings and return every independently supported blocker " +
                     "in findings/resolutions or additionalFindings in this one decision, with its failing case and evidence. Keep the summary short without hiding other blockers.";
+                guidance += " Use the current source in reviewContext to locate ownership on re-review. Check when each snapshot is taken relative to state mutation, reset and the next draw. A post-reset position proves respawn only. For visibility look for independent rendered output. Report a specific evidence repair if independent observation was inconclusive.";
                 var criteria = data.GetProperty("reference").GetProperty("planning").GetProperty("acceptanceCriteria").GetArrayLength();
                 if (data.GetProperty("reference").TryGetProperty("implementationEvidence", out var receipts) &&
                     receipts.ValueKind == JsonValueKind.Array && receipts.EnumerateArray().Any(r =>

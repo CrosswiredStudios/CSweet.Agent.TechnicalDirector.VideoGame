@@ -8,6 +8,7 @@
       "game-technical-director"
     ],
     "specializationKeys": [
+      "review-evidence-v1",
       "video-game-development",
       "technical-feasibility",
       "runtime-architecture",
@@ -19,7 +20,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.24.0",
+  "version": "6.25.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"

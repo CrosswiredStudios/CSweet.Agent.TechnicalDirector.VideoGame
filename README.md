@@ -1,4 +1,4 @@
-# Technical Director 6.24.0
+# Technical Director 6.25.0
 
 Assign repository setup to the first runnable site task when the project still
 needs a baseline. Include the task key in the planning handoff so the Producer
@@ -26,7 +26,7 @@ Victor preserves interactive acceptance checks and their verification requiremen
 Ordinary assignments use the agent runtime. A deployment or an exact-candidate test can request its own Office VM. The reviewed `compute.start.v1` capability lets that task resume a retained workspace with its existing disk.
 
 
-Victor selects applicable technical constraints during Story refinement and reviews each PR against the ticket’s acceptance criteria. [Release notes](releases/6.15.9.md)
+Victor selects applicable technical constraints during Story refinement and reviews each PR against the ticketâ€™s acceptance criteria. [Release notes](releases/6.15.9.md)
 
 ## 6.15.5
 
@@ -401,3 +401,7 @@ The agent can assess a repository pipeline without a plugin. The
 `com.csweet.pipeline.changed.v1` event prompts an authorized current-state read
 through `platform.pipeline.software.v1`. Only an explicit project delegation
 permits decisions. Missing model configuration returns a pending decision to the owner.
+
+## Independent review
+
+The `review-evidence-v1` specialization advertises support through the existing `work.execution.run` callback. Reassesses a pre-integration candidate with current source context, prior findings and independent measurements. Fresh evidence invalidates the cached verdict. It requires no additional grants.
