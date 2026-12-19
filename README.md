@@ -1,10 +1,12 @@
-# Technical Director 6.21.0
+# Technical Director 6.22.0
+
+Separate research decisions from criteria requiring a running product. Assign execution checks to runnable stories and verify their implementation or verification tasks before publication. Retain earlier planning snapshots so an upgrade preserves existing work.
 
 The Technical Director can propose a repository pipeline without a provider.
 For teams retaining an explicit recipe, adaptive planning matches the existing
 binding to that recipe. The planner assigns each outstanding project requirement to one task, using
 the existing planning checks and acceptance criteria. Certification checks stay with the provider.
-[Release notes](releases/6.21.0.md)
+[Release notes](releases/6.22.0.md)
 
 Reply to direct messages, including a fallback when inference is unavailable. Recommend a single retry for transient failures, source repair for failed builds with actionable diagnostics, or review for exceptions. Recovery preserves the approved toolchain and independent QA.
 

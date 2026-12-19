@@ -176,7 +176,7 @@ public sealed partial class ProgressivePlanningTests
         Assert.Equal(stackAtOutline, published.TechnicalConstraints.Contains(stack.DecisionSummary));
         var key = "roadmap-epic-1.story-1";
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.StorySlices([
-            new("Rebound", "Prove the core loop", [], [0], [])]), Web));
+            new("Rebound", "Prove the core loop", [], [0], [], true)], [0]), Web));
         var drafts = new SpecialistAgent.StoryTaskDrafts(detail.Items.Select((t, i) => new SpecialistAgent.StoryTaskDraft(
             t.Title, t.Description, t.WorkItemTypeKey, t.AccountableRoleKey, t.RequiredSpecializationKeys, t.PreferredSpecializationKeys,
             i == 0 ? [0] : [], i == 0 ? [] : t.AcceptanceCriteria, t.BrowserVerification!, [], i == 0 ? [] : [0], [])).ToArray(), 0);

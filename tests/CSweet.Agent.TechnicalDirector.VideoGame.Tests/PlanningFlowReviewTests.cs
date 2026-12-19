@@ -7,6 +7,60 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed partial class ProgressivePlanningTests
 {
+    [LocalReviewFact]
+    public Task Live_Neon_research_separates_runnable_evidence_and_replays_the_same_slices() => CheckResearchAsync(true);
+
+    [Fact]
+    public Task Neon_rejects_unclassified_and_unowned_execution_before_saving_the_revised_plan() => CheckResearchAsync(false);
+
+    private static async Task CheckResearchAsync(bool live)
+    {
+        const string proof = "The Technical Director records the engine, language and library selection, and the desktop Chromium build uses that selected stack in a browser-playable fixed 2D arcade view.";
+        var scope = SpecialistAgent.BindRoadmap(new([new("Prove a desktop arcade loop",
+            "First deliver a separate feasibility report. After its review, implement the selected stack and demonstrate the running game.",
+            [proof, "The researcher records a comparison of candidate stacks and the selection rationale in a reviewable feasibility report."],
+            [0], [])], [], [], []), [new("brief", "Review the feasibility report before implementing the game.")]);
+        using var model = live ? new LocalReviewModel() : null;
+        using var client = new Client(model);
+        if (!live)
+        {
+            SpecialistAgent.StorySlices original = new([
+                new("Research", "Select the stack", [], [0,1], [], false),
+                new("Demo", "Implement it", ["A playable demo"], [0], [0], true)]);
+            client.Responses.Enqueue(JsonSerializer.Serialize(original, Web));
+            client.Responses.Enqueue(JsonSerializer.Serialize(original with {
+                RunnableCriterionIndexes = [0], Stories = [original.Stories[0], original.Stories[1] with { EpicCriterionIndexes = [] }]
+            }, Web));
+            client.Responses.Enqueue(JsonSerializer.Serialize(original with { RunnableCriterionIndexes = [0] }, Web));
+        }
+        var states = new Dictionary<string, AgentOperatingStateResponse>();
+        var request = new SpecialistAgent.ProgressivePlanningRequest("Story", new string('d',64),
+            StoryKey: scope.Plan.DeliveryItems.Single().ProposalKey + ".story-1", Adaptive: true);
+        async Task CheckAsync()
+        {
+            var expanded = await new SpecialistAgent().ExpandApproachingEpicsAsync(scope, request, StateRuntime(states).CreateContext(),
+                (input, type, ct) => client.GetResponseAsync(input, new ChatOptions {
+                    ResponseFormat = ChatResponseFormat.ForJsonSchema(SpecialistAgent.PlanningResponseSchema(type), "progressive_planning") }, ct),
+                [new(ChatRole.User, "Plan the approved research increment followed by a separate implementation increment.")], "neon-test", default);
+            Assert.False(expanded.DeliversRunnableBuild);
+            Assert.Empty(expanded.RunnableCriteria);
+            var stories = expanded.Plan.DeliveryItems.Where(i => i.ParentProposalKey != null).ToArray();
+            Assert.DoesNotContain(proof, stories.First().AcceptanceCriteria);
+            Assert.Contains(stories.Skip(1), s => s.AcceptanceCriteria.Contains(proof));
+        }
+        await CheckAsync();
+        var calls = client.Calls;
+        Assert.InRange(calls, live ? 1 : 3, 3);
+        if (!live)
+        {
+            Assert.Contains(client.Prompts[0], m => m.Text.Contains("full-scope checks"));
+            Assert.Contains(client.Prompts[1], m => m.Text.Contains("Classify the Epic execution checks"));
+            Assert.Contains(client.Prompts[2], m => m.Text.Contains("Each execution check needs an owner"));
+        }
+        await CheckAsync();
+        Assert.Equal(calls, client.Calls);
+    }
+
     [Fact]
     public void Prism_breaker_accepts_the_recorded_explanation_and_still_validates_citations()
     {
