@@ -4,6 +4,31 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 public class AdaptiveRoadmapTests
 {
     [Fact]
+    public void Neon_research_keeps_its_decision_and_requires_a_real_owner_for_the_shared_execution_check()
+    {
+        const string execution = "The Technical Director records the engine, language and library selection, and the desktop Chromium build uses that selected stack in a browser-playable fixed 2D arcade view.";
+        var epic = SpecialistAgent.BindRoadmap(new([new("Arcade loop", "Prove the stack",
+            [execution, "Input works", "The game renders", "Record constraints"], [0], [])], [], [], []),
+            [new("brief", "Demonstrate a playable game")]).Plan.DeliveryItems.Single();
+        // Neon Breakout, 18 December. Original four slices reduced to the classification and ownership fields.
+        SpecialistAgent.StorySlices retained = new([
+            new("Research", "Select the stack", ["Document the stack"], [0,3], [], false),
+            new("Core loop", "Prove the loop", [], [0,1,2,3], [0], true),
+            new("Polish", "Finish the loop", [], [0,1,2], [1], true),
+            new("Review", "Review constraints", [], [1,2,3], [2], false)]);
+        Assert.Contains(execution, SpecialistAgent.BindSlices(epic, retained)[0].AcceptanceCriteria);
+        var classified = retained with { RunnableCriterionIndexes = [0,1,2] };
+        var slices = SpecialistAgent.BindSlices(epic, classified);
+        Assert.Equal(["Document the stack", "Record constraints"], slices[0].AcceptanceCriteria);
+        Assert.Equal(["Record constraints"], slices[3].AcceptanceCriteria);
+        Assert.Contains(execution, slices[1].AcceptanceCriteria);
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.BindSlices(epic, classified with { Stories = [retained.Stories[0]] }));
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.BindSlices(epic, classified with { RunnableCriterionIndexes = [5] }));
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateEvidenceOwners([slices[1]], [execution]));
+        SpecialistAgent.ValidateEvidenceOwners([slices[1] with { AccountableRoleKey = VideoGameRoleKeys.Engineer, WorkItemTypeKey = VideoGameWorkItemTypeKeys.Task }], [execution]);
+    }
+
+    [Fact]
     public void Prism_first_increment_reply_cannot_cover_a_complete_approved_product_ledger()
     {
         // Actual 2026-11-15 delivered outline, minimized to one criterion per Epic.

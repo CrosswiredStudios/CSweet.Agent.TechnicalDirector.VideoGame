@@ -197,11 +197,13 @@ public sealed partial class SpecialistAgent
             if (assessment.Conflicts.Count > 0)
                 return AgentCoordinationTurnResult.Blocked("Current planning conflict requires resolution: " + string.Join("\n", assessment.Conflicts));
             bool? deliversRunnableBuild = null;
+            IReadOnlyList<string> runnableCriteria = [];
             if (request.Adaptive)
             {
                 var expansion = await ExpandApproachingEpicsAsync(scope, request, context, Generate, messages, scopeKey, token);
                 scope = scope with { Plan = expansion.Plan };
                 deliversRunnableBuild = expansion.DeliversRunnableBuild;
+                runnableCriteria = expansion.RunnableCriteria;
             }
             ReviewedStory? reviewed = null;
             if (request.Adaptive && request.Phase == "Story" && request.PreviousDraft is Guid previousId)
@@ -286,8 +288,8 @@ public sealed partial class SpecialistAgent
                             JsonSerializer.Serialize(checks.Select((check, index) => new { index, check }), PlanningJson) +
                             ". Select each index once in planningCheckIndexes on the task that will produce the evidence. " +
                             "Add a focused evidence-gathering task if the existing work cannot provide it. Code will attach the selected check as an acceptance criterion.")];
-                    taskMessages = [.. taskMessages, new(ChatRole.User, "Story and prior inputs (project data): " +
-                        JsonSerializer.Serialize(new { story.Title, story.Description, criteria = story.AcceptanceCriteria.Select((text, index) => new { index, text }),
+                    taskMessages = [.. taskMessages, new(ChatRole.User, "Assign every requiresExecution criterion to an implementation or executable verification task that can demonstrate it. Story and prior inputs (project data): " +
+                        JsonSerializer.Serialize(new { story.Title, story.Description, criteria = story.AcceptanceCriteria.Select((text, index) => new { index, text, requiresExecution = runnableCriteria.Contains(text) }),
                             priorTasks = leaves.Select((t, index) => new { index, t.Title, t.Description }) }, PlanningJson))];
                     ProgressiveStoryIndex ValidateTasks(StoryTaskDrafts value)
                     {
@@ -295,6 +297,7 @@ public sealed partial class SpecialistAgent
                             throw new InvalidOperationException("This Story does not produce a runnable build. Leave setupTaskIndex null and assign the approved document or review deliverables.");
                         var bound = BindStoryTasks(value, story, leaves, SetupFor(value), constraintCatalog, checks, useReviewedSetupChecks);
                         ValidateStoryRefinement(bound, story, scope.Plan, leaves, 200, requireVerification: true, partialIncrement: true);
+                        ValidateEvidenceOwners(bound.Items, runnableCriteria);
                         return bound;
                     }
                     var drafts = reviewed != null ? RestoreStoryDraft(reviewed, story, leaves, constraintCatalog, checks, setup) : await ReadPlanningPageAsync<StoryTaskDrafts>(Generate, taskMessages, "next increment task index",
@@ -335,11 +338,13 @@ public sealed partial class SpecialistAgent
                     value => ValidateStoryRefinement(value, story, scope.Plan, leaves, request.Adaptive ? 200 : 12, requireVerification: true, partialIncrement: request.Adaptive), token);
                 index = index with { Items = index.Items.Select(NormalizeCoreRoleSkills).Select(NormalizeInteractionCriteria).ToArray() };
                 ValidateStoryRefinement(index, story, scope.Plan, leaves, request.Adaptive ? 200 : 12, requireVerification: fresh, partialIncrement: request.Adaptive);
+                ValidateEvidenceOwners(index.Items, runnableCriteria);
                 await SaveStoryIndexAsync(indexKey, index, context, token);
                 var bound = BindStoryDependencyPins(index, story, scope.Plan, leaves);
                 var hasBoundIndex = JsonSerializer.Serialize(index) != JsonSerializer.Serialize(bound);
                 index = bound;
                 ValidateStoryRefinement(index, story, scope.Plan, leaves, request.Adaptive ? 200 : 13, requireVerification: fresh, partialIncrement: request.Adaptive);
+                ValidateEvidenceOwners(index.Items, runnableCriteria);
                 var indexDigest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(index)));
                 if (hasBoundIndex)
                 {

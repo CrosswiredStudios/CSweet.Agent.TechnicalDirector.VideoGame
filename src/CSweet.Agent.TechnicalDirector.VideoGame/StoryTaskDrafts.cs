@@ -1,9 +1,20 @@
+using CSweet.Agent.SDK;
 using CSweet.Agent.SDK.VideoGame.Contracts;
 
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 public sealed partial class SpecialistAgent
 {
+    internal static void ValidateEvidenceOwners(IReadOnlyList<GameProposedWorkItemV1> items, IReadOnlyList<string> runnableCriteria)
+    {
+        foreach (var criterion in runnableCriteria)
+            if (!items.Any(i => i.AcceptanceCriteria.Contains(criterion) &&
+                i.WorkItemTypeKey is VideoGameWorkItemTypeKeys.Task or VideoGameWorkItemTypeKeys.Bug &&
+                (RoleTaxonomy.CoreRoleKey(i.AccountableRoleKey) == "software-developer" ||
+                 i.BrowserVerification is GameBrowserVerification.Canvas or GameBrowserVerification.Page)))
+                throw new InvalidOperationException("Assign this execution check to a task that implements or verifies runnable behavior: " + criterion);
+    }
+
     internal sealed record StoryTaskDrafts(IReadOnlyList<StoryTaskDraft> Tasks, int? SetupTaskIndex = null);
     internal sealed record StoryTaskDraft(string Title, string Description, string WorkItemTypeKey, string AccountableRoleKey,
         IReadOnlyList<string> RequiredSpecializationKeys, IReadOnlyList<string> PreferredSpecializationKeys,

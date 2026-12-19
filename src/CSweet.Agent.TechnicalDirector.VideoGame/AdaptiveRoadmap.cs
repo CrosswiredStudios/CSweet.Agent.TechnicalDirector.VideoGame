@@ -14,7 +14,7 @@ public sealed partial class SpecialistAgent
         IReadOnlyList<string> TechnicalConstraints, IReadOnlyList<string> OpenFeasibilityDecisions);
     internal sealed record StorySlice(string Title, string Outcome, IReadOnlyList<string> AcceptanceCriteria,
         IReadOnlyList<int> EpicCriterionIndexes, IReadOnlyList<int> PrerequisiteIndexes, bool? DeliversRunnableBuild = null);
-    internal sealed record StorySlices(IReadOnlyList<StorySlice> Stories);
+    internal sealed record StorySlices(IReadOnlyList<StorySlice> Stories, IReadOnlyList<int>? RunnableCriterionIndexes = null);
 
     // constraintSources are binding constraints and exclusions. They restrict work and are checked on the work
     // they restrict; they are never the reason an Epic exists. Without this rule the only place to put approved
@@ -72,6 +72,10 @@ public sealed partial class SpecialistAgent
     internal static IReadOnlyList<GameProposedWorkItemV1> BindSlices(GameProposedWorkItemV1 epic, StorySlices draft)
     {
         if (draft.Stories is not { Count: > 0 }) throw new InvalidOperationException("Provide at least one independently verifiable Story.");
+        var proof = (draft.RunnableCriterionIndexes ?? []).ToHashSet();
+        if (proof.Count != (draft.RunnableCriterionIndexes?.Count ?? 0) ||
+            proof.Any(i => i < 0 || i >= epic.AcceptanceCriteria.Count))
+            throw new InvalidOperationException("Use distinct zero-based runnableCriterionIndexes from this Epic.");
         var assigned = new HashSet<int>();
         var result = new List<GameProposedWorkItemV1>();
         string Key(int index) => $"{epic.ProposalKey}.story-{index + 1}";
@@ -81,14 +85,20 @@ public sealed partial class SpecialistAgent
                 slice.PrerequisiteIndexes is null || slice.PrerequisiteIndexes.Any(i => i < 0 || i >= result.Count) ||
                 slice.AcceptanceCriteria is null)
                 throw new InvalidOperationException("Use valid Epic criteria and earlier Story prerequisite indexes.");
-            assigned.UnionWith(slice.EpicCriterionIndexes);
+            var ownsBuild = slice.DeliversRunnableBuild == true;
+            var indexes = slice.EpicCriterionIndexes.Where(i => ownsBuild || !proof.Contains(i)).ToArray();
+            assigned.UnionWith(indexes);
+            if (!ownsBuild && slice.AcceptanceCriteria.Any(text => proof.Any(i => text == epic.AcceptanceCriteria[i])))
+                throw new InvalidOperationException("A document cannot verify an executable result. Give it its own document checks and put playable proof on a runnable Story.");
             var item = new GameProposedWorkItemV1(Key(result.Count), VideoGameWorkItemTypeKeys.Feature, slice.Title, slice.Outcome,
-                slice.AcceptanceCriteria.Concat(slice.EpicCriterionIndexes.Select(i => epic.AcceptanceCriteria[i])).Distinct().ToArray(),
+                slice.AcceptanceCriteria.Concat(indexes.Select(i => epic.AcceptanceCriteria[i])).Distinct().ToArray(),
                 VideoGameRoleKeys.TechnicalDirector, [], [], [], slice.PrerequisiteIndexes.Distinct().Select(Key).ToArray()) { ParentProposalKey = epic.ProposalKey };
             var issues = PlanningItemMetadataIssues(item);
             if (issues.Count > 0) throw new InvalidOperationException(string.Join(". ", issues));
             result.Add(item);
         }
+        if (!proof.IsSubsetOf(assigned))
+            throw new InvalidOperationException("Each execution check needs an owner with deliversRunnableBuild=true. Keep research separate from runnable proof.");
         if (assigned.Count != epic.AcceptanceCriteria.Count) throw new InvalidOperationException("Assign every approved Epic criterion to a Story.");
         return result;
     }
@@ -183,6 +193,7 @@ public sealed partial class SpecialistAgent
             "For document outcomes use a reviewable platform document revision as evidence. Reserve branch and commit evidence for actual repository work. " +
             "Each Epic needs a title, outcome, testable acceptanceCriteria, sourceIndexes selecting its directly owned commitments and prerequisiteIndexes " +
             "referring to Epics in your proposed array. For each owned commitment include acceptance criteria showing how the owner will deliver or enforce it. " +
+            "Separate decisions that a document can prove from checks that require running the product. Give each an independently testable criterion. " +
             "Assign shared constraints only to Epics with a concrete responsibility. Preserve the approved scope. " +
             "A constraint, exclusion or non-goal restricts work; it is not work. Attach it to the outcome Epics it restricts with a criterion that can be checked on their deliverable. " +
             "Every Epic must own at least one commitment marked Outcome. Do not create an Epic to hold, baseline, trace or govern constraints. " +
@@ -199,12 +210,13 @@ public sealed partial class SpecialistAgent
         return (await SaveProgressiveStateAsync(key, roadmap with { Coverage = coverage }, context, token)).Payload;
     }
 
-    private async Task<(PlanningOutput Plan, bool? DeliversRunnableBuild)> ExpandApproachingEpicsAsync(ProgressiveScopeIndex roadmap, ProgressivePlanningRequest request,
+    internal async Task<(PlanningOutput Plan, bool? DeliversRunnableBuild, IReadOnlyList<string> RunnableCriteria)> ExpandApproachingEpicsAsync(ProgressiveScopeIndex roadmap, ProgressivePlanningRequest request,
         AgentRuntimeContext context, Func<IReadOnlyList<ChatMessage>, Type, CancellationToken, Task<ChatResponse>> generate,
         IReadOnlyList<ChatMessage> messages, string key, CancellationToken token)
     {
         var items = roadmap.Plan.DeliveryItems.ToList();
         bool? deliversRunnableBuild = null;
+        string[] runnableCriteria = [];
         var selected = (request.DetailedStoryKeys ?? []).Append(request.StoryKey ?? "").ToArray();
         foreach (var epic in roadmap.Plan.DeliveryItems.Where(e => selected.Any(s => s.StartsWith(e.ProposalKey + ".story-", StringComparison.Ordinal))))
         {
@@ -214,15 +226,31 @@ public sealed partial class SpecialistAgent
                 throw new InvalidOperationException("The requested prior Story definition is missing.");
             var slices = saved?.Payload ?? await ReadPlanningPageAsync<StorySlices>(generate, messages, "approaching Epic",
                 "Split ONLY this approaching Epic into independently verifiable Stories. Keep a single Story when it suffices. Give each title, outcome, acceptanceCriteria, zero-based epicCriterionIndexes and earlier prerequisiteIndexes. " +
-                "Set deliversRunnableBuild for each Story based on its approved outcome. It is true when the team must produce a runnable game or technical proof, and false for document, review or research-only outcomes. Every Epic criterion must have an owner. One Story may be a research experiment. Epic: " + JsonSerializer.Serialize(epic, PlanningJson),
-                value => BindSlices(epic, value), token);
+                "Set deliversRunnableBuild for each Story based on its approved outcome. It is true when the team must produce a runnable game or technical proof, and false for document, review or research-only outcomes. Every Epic criterion must have an owner. " +
+                "Return top-level runnableCriterionIndexes listing exactly the zero-based Epic criteria that require observing execution, or [] for none. A combined decision and runtime check needs runnable proof. Put its full index on the Story that demonstrates it. Give earlier research a separate local check for the documented decision. Assign shared limits only where they can be checked. " +
+                "A runnable slice may prove less than the complete product. Assign full-scope checks to the Story that delivers the full outcome. " +
+                "For an earlier slice write a narrower acceptanceCriteria entry for the behavior it actually delivers. Repeat an Epic check only if each selected Story independently demonstrates the entire check. " +
+                "When one task supplies an observation and another reports it, put the execution check on the task producing the observation and make the report depend on it. " +
+                "Epic: " + JsonSerializer.Serialize(epic, PlanningJson),
+                value => {
+                    if (value.Stories?.Any(s => s?.DeliversRunnableBuild == null) == true)
+                        throw new InvalidOperationException("Declare whether each Story delivers a runnable build.");
+                    if (value.RunnableCriterionIndexes == null)
+                        throw new InvalidOperationException("Classify the Epic execution checks in runnableCriterionIndexes, using [] if no execution is required.");
+                    BindSlices(epic, value);
+                }, token);
             if (saved is null) slices = (await SaveProgressiveStateAsync(sliceKey, slices, context, token)).Payload;
             var bound = BindSlices(epic, slices);
             for (var i = 0; i < bound.Count; i++)
-                if (bound[i].ProposalKey == request.StoryKey) deliversRunnableBuild = slices.Stories[i].DeliversRunnableBuild;
+                if (bound[i].ProposalKey == request.StoryKey)
+                {
+                    deliversRunnableBuild = slices.Stories[i].DeliversRunnableBuild;
+                    runnableCriteria = (slices.RunnableCriterionIndexes ?? []).Intersect(slices.Stories[i].EpicCriterionIndexes)
+                        .Select(index => epic.AcceptanceCriteria[index]).Where(bound[i].AcceptanceCriteria.Contains).ToArray();
+                }
             items.AddRange(bound);
         }
-        return (roadmap.Plan with { DeliveryItems = items }, deliversRunnableBuild);
+        return (roadmap.Plan with { DeliveryItems = items }, deliversRunnableBuild, runnableCriteria);
     }
 
     internal static GameProposedWorkItemV1 BindCriteria(string packageDigest, GameProposedWorkItemV1 story, GameProposedWorkItemV1 task)
