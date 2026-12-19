@@ -1,4 +1,4 @@
-# Technical Director 6.23.0
+# Technical Director 6.24.0
 
 Assign repository setup to the first runnable site task when the project still
 needs a baseline. Include the task key in the planning handoff so the Producer
@@ -11,7 +11,7 @@ The Technical Director can propose a repository pipeline without a provider.
 For teams retaining an explicit recipe, adaptive planning matches the existing
 binding to that recipe. The planner assigns each outstanding project requirement to one task, using
 the existing planning checks and acceptance criteria. Certification checks stay with the provider.
-[Release notes](releases/6.23.0.md)
+[Release notes](releases/6.24.0.md)
 
 Reply to direct messages, including a fallback when inference is unavailable. Recommend a single retry for transient failures, source repair for failed builds with actionable diagnostics, or review for exceptions. Recovery preserves the approved toolchain and independent QA.
 

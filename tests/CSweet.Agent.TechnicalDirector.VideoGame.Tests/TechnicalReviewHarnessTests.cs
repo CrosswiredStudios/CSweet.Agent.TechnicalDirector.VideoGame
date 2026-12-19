@@ -15,6 +15,19 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly Guid Reviewer = Guid.Parse("00000000-0000-0000-0000-000000000001");
 
+    [Fact, Trait("Category", "AgentHarness")]
+    public async Task Failed_pipeline_receipt_rejects_the_candidate_with_a_repair_reason()
+    {
+        var fixture = new ReviewFixture(2, 0);
+        fixture.Publish(fixedAudio: true);
+        fixture.Change = "pipeline";
+        var outcome = await fixture.RunAsync();
+        Assert.Equal("rejected", outcome.OutcomeCode);
+        Assert.Contains("Declare node", string.Join(" ", outcome.Diagnostics));
+        Assert.Equal(0, fixture.FileCalls);
+        Assert.Equal(0, fixture.TransportReads);
+    }
+
     [TicketReplayFact, Trait("Category", "LocalInference")]
     public async Task Replay_published_ticket_with_local_model()
     {
@@ -614,7 +627,10 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
             var reference = new GitMergeReview(publication, repository, item.Id, _candidate?.GetProperty("title").GetString() ?? "Review fixture", Source, null, "", [], [], "AwaitingValidation")
             {
                 ChangedFiles = files, SourceBranch = $"task/{item.Id:N}/{publication:N}", TargetBranch = "story", TargetCommitSha = _candidate?.GetProperty("target").GetString() ?? new string(targetMoved ? 'd' : 'b', 40),
-                PatchDigest = Hash(patch), ImplementationEvidence = _candidate is { } supplied ? supplied.GetProperty("validations").Deserialize<GitValidationResult[]>(Json)! : Change == "validation" ? [] :
+                PatchDigest = Hash(patch), ImplementationEvidence = Change == "pipeline"
+                    ? [new("node --test audio.test.js", true, 0), new(RepositoryPipelinePreflight.Receipt, false, -1,
+                        "Declare node with its exact software identity before running build.")]
+                    : _candidate is { } supplied ? supplied.GetProperty("validations").Deserialize<GitValidationResult[]>(Json)! : Change == "validation" ? [] :
                     [new("node --test audio.test.js", true, 0, targetSize == 0 ? "1 passed: ready-event contract" : new string('v', 4000))]
             };
             if (r.DiffRead is not { } read) return r.IncludePatch ? reference with { DiffSummary = patch } : reference;
