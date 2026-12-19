@@ -8,6 +8,11 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 public sealed partial class SpecialistAgent
 {
     internal const string PlanningAuthorityPolicy = """
+        Inspect the existing setup and build evidence. Establish the runtime, dependencies, restore, validation,
+        output directory and launch method together with the first independently runnable slice. Include the
+        approved repository declaration on that same deliverable when required. Reuse working configuration.
+        Only consumers of that site depend on the setup. A standalone verifier with no browser output uses
+        browserVerification none and must run on the integrated source without a packaged web deployment.
         When the selected Story produces the first runnable slice, assign its implementation to an engineer. Document and creative-review Stories deliver document evidence. Scope project setup, a clean restore and any lockfile required by the selected package manager into that slice once. Check existing project evidence first.
         Before raising a blocker, identify the missing fact, its accountable role, the affected tasks,
         and the observable evidence that will close it. An implementation uncertainty within accepted scope

@@ -45,7 +45,9 @@ public sealed partial class SpecialistAgent
     {
         { Retry: 0, FailureCode: "assignment-lease-expired" or "office-unavailable" or
             "build-final-report-missing" or "runtime-assignment-lease-expired" } => PipelineRecovery.Retry,
-        { FailureCode: "compilation-failed" or "tests-failed" or "build-command-failed" or "repository-build-failed" } => PipelineRecovery.Repair,
+        { FailureCode: "pipeline-declaration-missing" or "pipeline-declaration-invalid",
+            RecipeKey.Length: > 0 } => PipelineRecovery.Repair,
+        { FailureCode: "compilation-failed" or "tests-failed" or "build-command-failed" or "repository-output-failed" } => PipelineRecovery.Repair,
         { FailureCode: "node-toolchain-failed", Diagnostic: { } log }
             when log.Contains("Missing script:", StringComparison.OrdinalIgnoreCase) ||
                  log.Contains("error TS", StringComparison.Ordinal) ||

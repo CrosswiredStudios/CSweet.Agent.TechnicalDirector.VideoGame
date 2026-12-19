@@ -337,6 +337,8 @@ public sealed partial class SpecialistAgent
                         new { x.ProposalKey, x.Title, x.ParentProposalKey, x.WorkItemTypeKey }), PlanningJson),
                     value => ValidateStoryRefinement(value, story, scope.Plan, leaves, request.Adaptive ? 200 : 12, requireVerification: true, partialIncrement: request.Adaptive), token);
                 index = index with { Items = index.Items.Select(NormalizeCoreRoleSkills).Select(NormalizeInteractionCriteria).ToArray() };
+                if (fresh && reviewed == null && !leaves.Any(NeedsWebBuild))
+                    index = await BindRepositorySetupAsync(index, cycle.WorkstreamId, context, token);
                 ValidateStoryRefinement(index, story, scope.Plan, leaves, request.Adaptive ? 200 : 12, requireVerification: fresh, partialIncrement: request.Adaptive);
                 ValidateEvidenceOwners(index.Items, runnableCriteria);
                 await SaveStoryIndexAsync(indexKey, index, context, token);
@@ -399,11 +401,17 @@ public sealed partial class SpecialistAgent
                     constraints = [.. constraints, stack.SetupConstraint];
                 output = output with { TechnicalConstraints = constraints };
             }
+            var firstSite = leaves.FirstOrDefault(NeedsWebBuild);
+            var setupRules = (firstSite == null ? [] : taskConstraints.GetValueOrDefault(firstSite.ProposalKey) ?? [])
+                .Where(rule => rule.StartsWith(RepositorySetupPrefix, StringComparison.Ordinal)).Distinct().ToArray();
+            if (request.Adaptive && setupRules.Length > 0)
+                output = output with { TechnicalConstraints = (output.TechnicalConstraints ?? []).Concat(setupRules).Distinct().ToArray() };
             if (request.Adaptive) output = output with { DeliveryItems = output.DeliveryItems.Select(item => IsPlanningContainer(item) ? item : BindCriteria(cycle.ApprovedPackageDigest, stories[item.ParentProposalKey!], item)).ToArray() };
             var result = CompletePlanningProposal(cycle, output, partialIncrement: request.Adaptive);
             var payload = JsonNode.Parse(result.Artifact!.Payload.GetRawText())!.AsObject();
             payload["progressivePlanning"] = JsonSerializer.SerializeToNode(new { adaptive = request.Adaptive, phase = request.Phase, scopeKey, outlineDigest,
                 directionsDigest = request.DirectionsDigest, detailedStoryKeys = detailed.Order().ToArray(), scopeCoverage = scope.Coverage, taskConstraints,
+                repositorySetupTaskKey = setupRules.Length == 0 ? null : firstSite!.ProposalKey,
                 reviewedDirectionsDigest = request.ReviewDirectionsDigest ?? request.DirectionsDigest,
                 reviewedAuthorityQuestions = assessment.AuthorityQuestions, planningFollowUps = assessment.FollowUps }, PlanningJson);
             // Large drafts often assign the same long rules to dozens of leaves. Send each distinct rule once.

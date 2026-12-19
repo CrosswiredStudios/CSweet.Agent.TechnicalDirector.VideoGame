@@ -1,10 +1,40 @@
 using CSweet.Agent.SDK;
+using CSweet.Agent.SDK.VideoGame.Contracts;
 using CSweet.WorkManagement.Contracts;
 
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 public sealed partial class SpecialistAgent
 {
+    private const string RepositorySetupPrefix = "Repository build prerequisite. ";
+    private static bool NeedsWebBuild(GameProposedWorkItemV1 item) =>
+        item.BrowserVerification is GameBrowserVerification.Canvas or GameBrowserVerification.Page &&
+        RoleTaxonomy.CoreRoleKey(item.AccountableRoleKey) == "software-developer";
+
+    // The task index is in dependency order. The first runnable implementation owns
+    // the build proof. Standalone checks and documents can still be delivered first.
+    internal static async Task<ProgressiveStoryIndex> BindRepositorySetupAsync(ProgressiveStoryIndex index,
+        Guid project, AgentRuntimeContext context, CancellationToken token)
+    {
+        if (index.Items.FirstOrDefault(NeedsWebBuild) is not { } owner) return index;
+        ProjectPipelineSnapshot snapshot;
+        try { snapshot = await context.Platform.Pipelines.ReadAsync(project, token); }
+        catch (PlatformCapabilityException error) when (error.Code is PlatformCapabilityErrorCode.Denied or PlatformCapabilityErrorCode.NotFound)
+        { return index; }
+        if (snapshot.WorkstreamId != project || snapshot.Readiness?.Status is "Ready" or "SourceOnly" ||
+            snapshot.PlannedBuild != null) return index;
+        var active = snapshot.Definitions.Where(p => p.Status == "Active").ToArray();
+        if (active.Length != 0 && active is not [{ Execution: not null, WebRoot: not null }]) return index;
+        // Sprint planning can precede the assessment. Never assume a default path, guest or recipe.
+        var instruction = active.Length == 0
+            ? "Inspect the existing project and follow the build binding supplied at dispatch. If a repository declaration is required, provide or reuse it."
+            : $"Inspect the existing build. Supply or reuse {active[0].Execution!.Path} for this site.";
+        var constraints = new Dictionary<string, string[]>(index.TaskConstraints ?? new Dictionary<string, string[]>());
+        constraints[owner.ProposalKey] = [.. constraints.GetValueOrDefault(owner.ProposalKey) ?? [],
+            RepositorySetupPrefix + instruction + " Validate clean setup, checks, build and the launchable static-site output on the candidate."];
+        return index with { TaskConstraints = constraints };
+    }
+
     private static async Task<IReadOnlyList<string>> ReadProjectRequirementsAsync(
         Guid project, IEnumerable<string> existingCriteria, AgentRuntimeContext context, CancellationToken token)
     {

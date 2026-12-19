@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CSweet.Agent.SDK.VideoGame.Contracts;
+using PipelineContracts = CSweet.WorkManagement.Contracts;
 using CSweet.Agent.SDK;
 using Microsoft.Extensions.AI;
 
@@ -140,19 +141,25 @@ public sealed partial class ProgressivePlanningTests
         Assert.All(coverage, source => Assert.NotEmpty(source.GetProperty("proposalKeys").EnumerateArray()));
     }
 
-    [Theory]
+    [Theory, Trait("Category", "AgentHarness")]
     [InlineData("Compact canvas", "package-lock.json", true)]
     [InlineData("Native engine", null, true)]
     [InlineData("Later choice", null, false)]
     public async Task Adaptive_roadmap_and_selected_story_replay_without_model_generation(string engine, string? lockfile, bool stackAtOutline)
     {
-        var runtime = StateRuntime(new Dictionary<string, AgentOperatingStateResponse>());
+        var project = Guid.NewGuid();
+        var repo = Guid.NewGuid();
+        var runtime = StateRuntime(new Dictionary<string, AgentOperatingStateResponse>())
+            .RegisterCapability<PipelineContracts.ReadProjectPipeline, PipelineContracts.ProjectPipelineSnapshot>(
+                PipelineContracts.ProjectPipelineCapabilities.Read, (_, _) => Task.FromResult(new PipelineContracts.ProjectPipelineSnapshot(
+                    project, [new(repo, 1, "Active", null, ".") { Execution = new("build/site.json") }],
+                    [], null, null, null, 0)));
         var client = new Client();
         var agent = new SpecialistAgent();
         var stack = new SpecialistAgent.ProjectStack(engine, "Project language", ["Physics library"], "Fits the approved mechanics.", "Launch the first scene.", lockfile);
         var directions = new string('d', 64);
         var cycle = new GameProductionPlanningCycleV1(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), new string('a',64),
-            Guid.NewGuid(), 1, new string('b',64), "concept", "vision", new string('c',64));
+            Guid.NewGuid(), 1, new string('b',64), "concept", "vision", new string('c',64)) with { WorkstreamId = project };
         var detail = Detail(Scope());
         var text = detail.Items[0].AcceptanceCriteria.Single();
         var roadmap = new SpecialistAgent.RoadmapDraft([
@@ -193,6 +200,10 @@ public sealed partial class ProgressivePlanningTests
         Assert.Single(proposal.TechnicalConstraints, constraint => constraint == stack.DecisionSummary);
         var setup = Assert.Single(proposal.DeliveryItems, item => item.AcceptanceCriteria.Contains(stack.SetupCriterion));
         Assert.Equal(VideoGameRoleKeys.Engineer, setup.AccountableRoleKey);
+        var handoff = ready.Artifact.Payload.GetProperty("progressivePlanning");
+        Assert.Equal(setup.ProposalKey, handoff.GetProperty("repositorySetupTaskKey").GetString());
+        Assert.Contains("build/site.json", handoff.GetProperty("taskConstraints").GetProperty(setup.ProposalKey).GetRawText());
+        Assert.Single(proposal.TechnicalConstraints, rule => rule.Contains("build/site.json"));
         Assert.Equal(lockfile is not null, stack.SetupCriterion.Contains("package-lock.json"));
         var count = client.Calls;
         var replay = await agent.GenerateProgressivePlanningAsync(runtime.CreateContext(), client, [], docs, cycle, request, default, stack: stack);
