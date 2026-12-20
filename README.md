@@ -1,4 +1,6 @@
-# Technical Director 6.25.1
+# Technical Director 6.25.2
+
+[Version 6.25.2](releases/6.25.2.md) keeps repository setup assigned to the first runnable site task when a build recipe is selected.
 
 [Version 6.25.1](releases/6.25.1.md) uses Agent SDK 5.66.0 to retry transient lease renewal failures within the confirmed lease.
 

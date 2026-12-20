@@ -21,14 +21,21 @@ public sealed partial class SpecialistAgent
         try { snapshot = await context.Platform.Pipelines.ReadAsync(project, token); }
         catch (PlatformCapabilityException error) when (error.Code is PlatformCapabilityErrorCode.Denied or PlatformCapabilityErrorCode.NotFound)
         { return index; }
-        if (snapshot.WorkstreamId != project || snapshot.Readiness?.Status is "Ready" or "SourceOnly" ||
-            snapshot.PlannedBuild != null) return index;
+        if (snapshot.WorkstreamId != project || snapshot.Readiness?.Status is "Ready" or "SourceOnly") return index;
         var active = snapshot.Definitions.Where(p => p.Status == "Active").ToArray();
-        if (active.Length != 0 && active is not [{ Execution: not null, WebRoot: not null }]) return index;
-        // Sprint planning can precede the assessment. Never assume a default path, guest or recipe.
-        var instruction = active.Length == 0
-            ? "Inspect the existing project and follow the build binding supplied at dispatch. If a repository declaration is required, provide or reuse it."
-            : $"Inspect the existing build. Supply or reuse {active[0].Execution!.Path} for this site.";
+        // A recipe selects the build mechanism. The first site still owns the runnable
+        // setup that downstream consumers need. Carry that owner in repositorySetupTaskKey.
+        const string useRecipe = "Use the selected project build recipe and supply its runnable site inputs. Verify the binding at dispatch.";
+        var instruction = active switch
+        {
+            [{ Execution: not null, WebRoot: not null } site] =>
+                $"Inspect the existing build. Supply or reuse {site.Execution.Path} for this site.",
+            [{ Build: not null, WebRoot: not null }] => useRecipe,
+            [] when snapshot.Definitions.Count == 0 && snapshot.PlannedBuild != null => useRecipe,
+            [] => "Inspect the existing project and follow the build binding supplied at dispatch. If a repository declaration is required, provide or reuse it.",
+            _ => null
+        };
+        if (instruction is null) return index;
         var constraints = new Dictionary<string, string[]>(index.TaskConstraints ?? new Dictionary<string, string[]>());
         constraints[owner.ProposalKey] = [.. constraints.GetValueOrDefault(owner.ProposalKey) ?? [],
             RepositorySetupPrefix + instruction + " Validate clean setup, checks, build and the launchable static-site output on the candidate."];
