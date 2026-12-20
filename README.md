@@ -1,4 +1,6 @@
-# Technical Director 6.25.0
+# Technical Director 6.25.1
+
+[Version 6.25.1](releases/6.25.1.md) uses Agent SDK 5.66.0 to retry transient lease renewal failures within the confirmed lease.
 
 Assign repository setup to the first runnable site task when the project still
 needs a baseline. Include the task key in the planning handoff so the Producer
