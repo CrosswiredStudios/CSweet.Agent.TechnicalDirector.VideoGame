@@ -1,4 +1,6 @@
-# Technical Director 6.25.2
+# Technical Director 6.25.3
+
+[Version 6.25.3](releases/6.25.3.md) · Document assignments now use the supplied description, constraints, evidence and acceptance criteria. A concise response can use the requested layout without filling unrelated sections. Invalid drafts are distinguished from missing inputs and approval decisions.
 
 [Version 6.25.2](releases/6.25.2.md) keeps repository setup assigned to the first runnable site task when a build recipe is selected.
 
@@ -119,7 +121,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `5.0.13`
+- Version: `6.25.3`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -174,7 +176,7 @@ Keep `csweet-plugin.json` at the repository root. Import a reviewed GitHub commi
 clone this repository as an immediate child of C-Sweet's configured local agent catalog. Review
 the exact manifest, grants, activation mode, and source before approving installation.
 
-Built with `CSweet.Agent.SDK` 5.0.2, `CSweet.WorkManagement.Contracts` 5.0.1, and the bundled video-game extension source.
+Built with `CSweet.Agent.SDK` 5.68.0, `CSweet.WorkManagement.Contracts` 5.26.0, and the bundled video-game extension source.
 
 
 ## Extension ownership and isolated builds

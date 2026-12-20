@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using CSweet.Agent.SDK;
 using CSweet.Agent.SDK.WorkManagement;
 using CSweet.WorkManagement.Contracts;
@@ -99,47 +98,6 @@ public static class SpecialistAssignmentValidator
     private static bool IsSha256(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
 }
 
-public static class SubstantiveOutputValidator
-{
-    // Only unmistakable unresolved markers count. Ordinary prose ("placeholder art", "to be decided by
-    // QA", a review rule forbidding `TODO` comments) is legitimate deliverable content, and fenced or
-    // inline code is never scanned.
-    private static readonly Regex[] PlaceholderMarkers =
-    [
-        new(@"(?m)(^|[\s(\[|*_])(TODO|TBD|FIXME)(?=\s*([:)\]|]|$))", RegexOptions.CultureInvariant),
-        new(@"lorem ipsum", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
-        new(@"\[\s*(insert|add|fill in|placeholder)\b[^\]\n]*\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
-        new(@"<\s*(insert|fill in|placeholder)\b[^>\n]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
-        new(@"\binsert (here|text|details|content)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-    ];
-    private static readonly Regex CodeBlocks = new(@"(```|~~~)[\s\S]*?(\1|$)", RegexOptions.CultureInvariant);
-    private static readonly Regex InlineCode = new(@"`[^`\n]*`", RegexOptions.CultureInvariant);
-
-    /// <summary>Returns why a deliverable is not substantive, or null when it passes.</summary>
-    public static string? FindIssue(string markdown, params string[] requiredSections)
-    {
-        if (string.IsNullOrWhiteSpace(markdown) || markdown.Length < 800)
-            return "The durable deliverable is too short to be substantive.";
-        var prose = InlineCode.Replace(CodeBlocks.Replace(markdown, " "), " ");
-        foreach (var marker in PlaceholderMarkers)
-        {
-            var match = marker.Match(prose);
-            if (match.Success)
-                return $"The deliverable contains unresolved placeholder text: {match.Value.Trim()}.";
-        }
-        var normalized = markdown.ToLowerInvariant();
-        foreach (var section in requiredSections)
-            if (!normalized.Contains(section.ToLowerInvariant(), StringComparison.Ordinal))
-                return $"The deliverable is missing required section '{section}'.";
-        return null;
-    }
-
-    public static void RequireSubstantiveMarkdown(string markdown, params string[] requiredSections)
-    {
-        if (FindIssue(markdown, requiredSections) is { } issue) throw new InvalidOperationException(issue);
-    }
-}
-
 public sealed class SpecialistBoardReporter(PlatformCapabilityClient platform)
 {
     public Task<WorkItemComment> ProgressAsync(WorkExecutionAssignment assignment, string summary, CancellationToken token) =>
@@ -204,7 +162,6 @@ public abstract class VideoGameSpecialistAgentBase : CSweetAgentBase
     public string DeclaredRoleKey => RoleKey;
     protected abstract string ArtifactTypeKey { get; }
     protected abstract string RolePrompt { get; }
-    protected abstract IReadOnlyList<string> RequiredSections { get; }
     public string PrimaryCapability => WorkManagementCapabilityNames.ExecutionRun;
 
     protected override AgentConfigurationBuilder Configure(AgentConfigurationBuilder builder) => builder
@@ -445,10 +402,10 @@ public abstract class VideoGameSpecialistAgentBase : CSweetAgentBase
                     .Split("\n\n## Source citation register", StringSplitOptions.None)[0];
             }
             var draft = await DocumentWork.AuthorAsync(assignment, canonicalInput.Planning, sources, context, client,
-                SpecialistDocumentPrompt.Create(RolePrompt, RoleKey, RequiredSections), ResponseOptions(), cancellationToken,
+                SpecialistDocumentPrompt.Create(RolePrompt, RoleKey), ResponseOptions(), cancellationToken,
                 sourceRegister, retainedContent);
             if (draft.Blocker is not null) return DocumentWork.Blocked(assignment, draft.Blocker);
-            SubstantiveOutputValidator.RequireSubstantiveMarkdown(draft.Content, RequiredSections.ToArray());
+            DocumentOutput.RequireCompleteDraft(draft.Content);
             var itemTypeKey = assignment.Item.TryGetProperty("typeKey", out var typeKeyElement)
                 ? typeKeyElement.GetString() ?? assignment.StageKey : assignment.StageKey;
             var (artifact, revision) = await DocumentWork.PublishAsync(assignment, $"{RoleKey}: {itemTypeKey}", ArtifactTypeKey,
@@ -502,7 +459,8 @@ public abstract class VideoGameSpecialistAgentBase : CSweetAgentBase
                 $"specialist-blocked:{assignment.StageExecutionId:N}:{Digest(exception.Message)}", cancellationToken);
             return AgentWorkResult.Success(new WorkExecutionOutcomeV1(
                 assignment.StageExecutionId, assignment.AttemptId, WorkExecutionDispositions.Blocked,
-                "blocked", exception.Message, JsonSerializer.SerializeToElement(new { }), [], [exception.Message]));
+                "blocked", exception.Message, JsonSerializer.SerializeToElement(new { }), [],
+                exception is DocumentDraftException ? [WorkExecutionDiagnostics.DraftCorrectionRequired] : [exception.Message]));
         }
     }
 
