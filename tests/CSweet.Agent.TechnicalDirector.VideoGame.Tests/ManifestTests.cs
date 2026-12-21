@@ -17,6 +17,7 @@ public sealed class ManifestTests
         string? Scope(string name) => Assert.Single(document.RootElement.GetProperty("requires").EnumerateArray(),
             item => item.GetProperty("name").GetString() == name).GetProperty("scope").GetString();
         Assert.Equal("organization", Scope("platform.pipeline.software.v1"));
+        Assert.Equal("board", Scope("work.flow-metrics.read.v1"));
         Assert.Equal("workstream", Scope("compute.provision.v1"));
         Assert.Equal("workstream", Scope("compute.execute.v1"));
         var manifest = await AgentManifestLoader.LoadAsync(path, CancellationToken.None);

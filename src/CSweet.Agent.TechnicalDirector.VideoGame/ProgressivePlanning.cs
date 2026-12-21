@@ -5,6 +5,7 @@ using System.Text.Json.Schema;
 using CrosswiredStudios.VideoGame.AgentKit;
 using CSweet.Agent.SDK.VideoGame.Contracts;
 using CSweet.Agent.SDK;
+using WorkPlanningDeferral = CSweet.WorkManagement.Contracts.WorkPlanningDeferral;
 using Microsoft.Extensions.AI;
 
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
@@ -22,6 +23,8 @@ public sealed partial class SpecialistAgent
         public IReadOnlyDictionary<string,string>? RetiredTickets { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? PreviousDigest { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Provisional { get; init; }
     }
     internal sealed record ScopeCoverage(string SourceKey, IReadOnlyList<string> ProposalKeys)
     {
@@ -264,6 +267,20 @@ public sealed partial class SpecialistAgent
                     index = reviewed.Index;
                 if (index is null && request.Adaptive)
                 {
+                    if (request.Provisional)
+                    {
+                        var timing = await ReviewTimingAsync(indexKey, cycle, story, leaves, constraintCatalog, messages, context, Generate, token);
+                        if (timing.Choice.PrepareDetail == false)
+                            return AgentCoordinationTurnResult.Completed("Detailed planning deferred. " + timing.Choice.Rationale,
+                                new(WorkPlanningDeferral.ArtifactType, "1.0", cycle.PlanningFingerprint, 1, true,
+                                    JsonSerializer.SerializeToElement(new WorkPlanningDeferral(request.StoryKey!, request.DraftBasis!,
+                                        timing.Choice.Rationale, timing.Choice.RevisitWhen), PlanningJson)));
+                        messages = [.. messages, new(ChatRole.User, "Technical assumptions for provisional work (advisory data): " +
+                            JsonSerializer.Serialize(timing.Choice, PlanningJson))];
+                    }
+                    else if (await ReadPlanningEvidenceAsync(cycle, context, token) is { } planning)
+                        messages = [.. messages, new(ChatRole.User, "Board observations for technical planning. Use delivery, dependencies and rework to isolate uncertain inputs in independently verifiable tasks. Preserve all requested outcomes. " +
+                            JsonSerializer.Serialize(planning, PlanningJson))];
                     var setup = PendingRunnableSetup(stack, deliversRunnableBuild, leaves, taskConstraints);
                     var useReviewedSetupChecks = setup != null && reviewed != null && reviewed.Index.Items.Any(item =>
                         reviewed.Index.TaskConstraints?.GetValueOrDefault(item.ProposalKey)?.Contains(setup.SetupConstraint) == true ||

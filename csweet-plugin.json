@@ -20,7 +20,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.25.3",
+  "version": "6.26.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -975,6 +975,11 @@
       "name": "work.item.planning.revise.v1",
       "scope": "board",
       "purpose": "Declare review and QA responsibilities on canonical engineering plans for the pinned game delivery profile."
+    },
+    {
+      "name": "work.flow-metrics.read.v1",
+      "scope": "board",
+      "purpose": "Assess technical uncertainty, draft reuse and delivery timing before detailing future work."
     },
     {
       "name": "work.sprint.read",
