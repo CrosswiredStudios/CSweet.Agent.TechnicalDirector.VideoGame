@@ -20,7 +20,7 @@
   },
   "id": "com.csweet.video-game-technical-director",
   "name": "Victor Lin",
-  "version": "6.26.0",
+  "version": "6.27.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -960,6 +960,12 @@
       "name": "work.item.delivery.finalize",
       "scope": "board",
       "purpose": "Attach the ready team repository to approved engineering planning without changing scope or role assignments."
+    },
+    {
+      "name": "git.history.read.v1",
+      "scope": "work-item",
+      "modelVisible": false,
+      "purpose": "Trace lines and inspect changes in the assigned ticket's authorized Git ancestry."
     },
     {
       "name": "git.merge.review.v2",
