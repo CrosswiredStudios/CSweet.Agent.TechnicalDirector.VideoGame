@@ -39,7 +39,25 @@ public sealed partial class TechnicalReviewHarnessTests
         }
     }
 
-    private static ReviewFixture ScopedReview(string state, LocalReviewModel? model)
+    [Theory]
+    [InlineData("verify", "blocked")]
+    [InlineData("owner", "blocked")]
+    [InlineData("repair", "rejected")]
+    public async Task Contradictory_advisories_cannot_authorize_integration(string action, string code)
+    {
+        var fixture = ScopedReview("pass", null, action);
+        var result = await fixture.RunAsync();
+        Assert.Equal(code, result.OutcomeCode);
+        Assert.False(result.Output.GetProperty("approved").GetBoolean());
+        Assert.Equal(action == "verify", result.Output.GetProperty("verificationRequest").ValueKind == JsonValueKind.Object);
+        Assert.Equal(action == "owner", result.Diagnostics.Contains("decision-required:v1"));
+        var replay = await fixture.RunAsync();
+        Assert.True(replay.Output.GetProperty("reusedVerdict").GetBoolean());
+        Assert.Equal(code, replay.OutcomeCode);
+        Assert.Equal(result.Diagnostics, replay.Diagnostics);
+    }
+
+    private static ReviewFixture ScopedReview(string state, LocalReviewModel? model, string action = "optional")
     {
         var recorded = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "neon-scaffold-r2-rejection.json")));
@@ -73,6 +91,11 @@ public sealed partial class TechnicalReviewHarnessTests
                     blockingFindings = page.GetProperty("file").GetString()!.Contains(path) ? issues : [],
                     observations = Array.Empty<string>(), questions = Array.Empty<string>() };
             else if (model is not null) return await model.ReplyAsync(request, ct);
+            else if (prompt.TryGetProperty("advisories", out var notes))
+                answer = new { reviews = notes.EnumerateArray().Select((_, i) => new { confirmedDefect = i == 0 && action is "repair" or "owner",
+                    withinScope = i == 0 && action != "owner", unresolvedContradiction = i == 0 && action == "verify",
+                    reason = i == 0 && action != "optional" ? "Observed visible count differs from the current value." : "Unsupported input.",
+                    criterionNumber = i == 0 && action == "verify" ? 1 : (int?)null, check = "Observe the counter after rendering." }) };
             else if (prompt.TryGetProperty("candidateSourceIndex", out _))
             {
                 if (!messages.EnumerateArray().Any(m => m.GetProperty("role").GetString() == "tool"))
@@ -84,7 +107,7 @@ public sealed partial class TechnicalReviewHarnessTests
             else
             {
                 Assert.Contains("Uint8Array", prompt.GetProperty("selectedSourceEvidence").GetRawText());
-                answer = new { summary = "Scoped independent review", additionalFindings = Array.Empty<object>(),
+                answer = new { summary = "Scoped independent review", advisories = action == "optional" ? Array.Empty<string>() : new[] { "combo 0, domCombo 10. Possibly fixed on next render." }, additionalFindings = Array.Empty<object>(),
                     resolutions = issues.Select(i => new { disposition = "advisory",
                         reason = "The required clean environment has no evidence of this precondition.", evidenceOffsets = new[] { 0 } }),
                     criteria = new[] { new { satisfied = state == "pass", evidence = state == "unknown" ? "Browser result unavailable." : receipt, evidenceOffsets = new[] { 0 } } },
