@@ -1,4 +1,4 @@
-# Technical Director 6.27.4
+# Technical Director 6.27.5
 
 [Version 6.26.0](releases/6.26.0.md) · Victor requests board access to `work.flow-metrics.read.v1` for delivery, revision and cost evidence. He weighs technical risk before writing provisional tickets and can return a reason to wait. Ordinary planning continues if the optional observations are unavailable. Review the new read permission in Installed Agents.
 
@@ -123,7 +123,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.27.4`
+- Version: `6.27.5`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -178,7 +178,7 @@ Keep `csweet-plugin.json` at the repository root. Import a reviewed GitHub commi
 clone this repository as an immediate child of C-Sweet's configured local agent catalog. Review
 the exact manifest, grants, activation mode, and source before approving installation.
 
-Built with `CSweet.Agent.SDK` 5.69.2, `CSweet.WorkManagement.Contracts` 5.28.0, and the bundled video-game extension source.
+Built with `CSweet.Agent.SDK` 5.69.3, `CSweet.WorkManagement.Contracts` 5.29.0, and the bundled video-game extension source.
 
 
 ## Extension ownership and isolated builds

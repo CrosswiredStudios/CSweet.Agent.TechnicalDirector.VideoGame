@@ -12,8 +12,10 @@ public sealed class LargeReleaseReviewTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    [Fact, Trait("Category", "AgentHarness")]
-    public async Task Large_release_reviews_every_observation_and_resumes_from_verified_batches()
+    [Theory, Trait("Category", "AgentHarness")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Large_release_reviews_every_observation_and_resumes_from_verified_batches(bool shared)
     {
         const string criterion = "The initial level has bricks.";
         var reviewer = Guid.NewGuid();
@@ -46,7 +48,9 @@ public sealed class LargeReleaseReviewTests
             for (var i = 0; i < 13; i++)
             {
                 using var writer = new StreamWriter(zip.CreateEntry($"docs/observation-{i:D2}.md").Open());
-                writer.Write(new string('a', 47999) + "🎮" + new string('x', 202000) + $" end-{i:D2}");
+                writer.Write(shared
+                    ? $"claim-{i:D2} " + BrowserScenarios.RecordBegin + new string('x', 224040) + BrowserScenarios.RecordEnd + $" end-{i:D2}"
+                    : new string('a', 47999) + "🎮" + new string('x', 202000) + $" end-{i:D2}");
             }
             using (var writer = new StreamWriter(zip.CreateEntry("src/game.js").Open())) writer.Write("loadBricks();");
             using var binary = zip.CreateEntry("asset.bin").Open();
@@ -58,6 +62,9 @@ public sealed class LargeReleaseReviewTests
         _ = new OperatingStateFixture(runtime);
         var inspected = new HashSet<string>();
         var endings = new HashSet<string>();
+        var claims = new HashSet<string>();
+        var references = 0;
+        var observedCharacters = 0;
         var sawCode = false;
         var sawDocument = false;
         var sawBinary = false;
@@ -87,6 +94,15 @@ public sealed class LargeReleaseReviewTests
                     var text = part.GetProperty("content").GetString();
                     if (text is null) { sawBinary = true; continue; }
                     Assert.InRange(text.Length, 0, 48000);
+                    observedCharacters += text.Count(c => c == 'x');
+                    if (text.StartsWith("claim-")) claims.Add(text[..8]);
+                    if (part.TryGetProperty("shared", out var link) && link.ValueKind == JsonValueKind.Object)
+                    {
+                        Assert.Empty(text);
+                        Assert.EndsWith("observation-00.md", link.GetProperty("sourcePath").GetString());
+                        Assert.Equal(9, link.GetProperty("sourceOffset").GetInt32());
+                        references++;
+                    }
                     if (text.Contains(" end-")) endings.Add(text[^2..]);
                     sawCode |= text == "loadBricks();";
                     sawDocument |= text == document;
@@ -98,6 +114,10 @@ public sealed class LargeReleaseReviewTests
             {
                 Assert.True(sawCode && sawBinary && sawDocument);
                 Assert.Equal(13, endings.Count);
+                Assert.Equal(shared ? 13 : 0, claims.Count);
+                Assert.Equal(shared ? 12 : 0, references);
+                Assert.Equal(shared ? 224040 : 13 * 202000, observedCharacters);
+                Assert.Equal(references, prompt.GetProperty("sharedObservations").GetArrayLength());
                 Assert.Equal(JsonValueKind.Null, prompt.GetProperty("source").ValueKind);
                 verdicts++;
                 answer = new WorkDeliveryReviewResult(candidate.Digest, true, "Checked the launch.",
@@ -120,6 +140,6 @@ public sealed class LargeReleaseReviewTests
             Assert.Equal(candidate.Digest, outcome.Output.Deserialize<WorkDeliveryReviewResult>(Json)!.CandidateDigest);
         }
         Assert.Equal(2, verdicts);
-        Assert.Equal(13 * 6 + 3, inspected.Count);
+        Assert.Equal(shared ? 5 + 12 * 3 + 3 : 13 * 6 + 3, inspected.Count);
     }
 }
