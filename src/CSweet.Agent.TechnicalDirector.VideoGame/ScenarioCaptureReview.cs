@@ -15,6 +15,7 @@ internal sealed class ScenarioCaptureReview
     private sealed record Capture(string Build, string Digest, List<Judgment> Judgments);
     private sealed record Occurrence(int Offset, string Line, Capture Capture);
     private readonly Dictionary<string, List<Occurrence>> _files = new(StringComparer.Ordinal);
+    private readonly HashSet<Capture> _repeated;
 
     // The scenario runner discovers active records anywhere in the source tree.
     // A Markdown path only makes a file eligible for inspection, never for reuse.
@@ -66,9 +67,16 @@ internal sealed class ScenarioCaptureReview
             }
             pos = end + 1;
         }
-        var repeated = _files.Values.SelectMany(items => items).GroupBy(item => item.Capture)
+        _repeated = _files.Values.SelectMany(items => items).GroupBy(item => item.Capture)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
-        foreach (var spans in _files.Values) spans.RemoveAll(span => !repeated.Contains(span.Capture));
+    }
+
+    internal bool ContainsMeasurements(JsonElement page)
+    {
+        if (!_files.TryGetValue(page.GetProperty("file").GetString()!, out var spans)) return false;
+        var offset = page.GetProperty("offset").GetInt32();
+        var end = offset + page.GetProperty("text").GetString()!.Length;
+        return spans.Any(s => s.Offset < end && offset < s.Offset + s.Line.Length);
     }
 
     internal async Task<ChatResponse?> ReviewAsync(ChatMessage[] messages, ChatOptions options, IChatClient client,
@@ -84,6 +92,7 @@ internal sealed class ScenarioCaptureReview
         var containsProse = false;
         foreach (var span in spans)
         {
+            if (!_repeated.Contains(span.Capture)) continue;
             var start = Math.Max(offset, span.Offset);
             var end = Math.Min(offset + text.Length, span.Offset + span.Line.Length);
             if (end <= start) continue;
@@ -105,9 +114,7 @@ internal sealed class ScenarioCaptureReview
                         sha256 = span.Capture.Digest, diffSide = span.Line[0], captureOffset = pos });
                     // This judgment is shared across documents. It must depend only on the
                     // measurement, its diff side and the ticket, never on one copy's Git history.
-                    var captureOptions = options.Clone();
-                    captureOptions.Tools = null;
-                    var response = await client.GetResponseAsync(slice, captureOptions, ct);
+                    var response = await client.GetResponseAsync(slice, options, ct);
                     var notes = ReadJudgment(response);
                     if (notes is null)
                         return response; // The normal SDK schema-correction loop receives the failed judgment.

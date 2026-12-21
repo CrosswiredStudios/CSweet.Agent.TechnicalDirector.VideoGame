@@ -81,7 +81,8 @@ public sealed partial class SpecialistAgent
                 PlatformCapabilityException capability => $"Technical review could not invoke {capability.Capability} ({capability.Code}): {capability.Message}",
                 _ => $"Technical review could not complete ({error.GetType().Name}); no review decision was accepted."
             };
-            return AgentWorkResult.Success(ReviewBlockedOutcome(assignment, reason));
+            return AgentWorkResult.Success(ReviewBlockedOutcome(assignment, reason,
+                error is AgentModelJsonException { Attempts: > 0 }));
         }
     }
     private static bool IsTaskBranchChanged(string message)
@@ -98,12 +99,15 @@ public sealed partial class SpecialistAgent
         catch (JsonException) { return false; }
     }
 
-    internal static WorkExecutionOutcomeV1 ReviewBlockedOutcome(WorkExecutionAssignment assignment, string reason)
+    internal static WorkExecutionOutcomeV1 ReviewBlockedOutcome(WorkExecutionAssignment assignment, string reason,
+        bool invalidResponse = false)
     {
         const string suffix = "… [Full review-processing error is retained in output.reviewProcessingError and diagnostics.]";
         var summary = reason.Length <= 4096 ? reason : reason[..(4096 - suffix.Length)] + suffix;
         return new(assignment.StageExecutionId, assignment.AttemptId,
             WorkExecutionDispositions.Blocked, "blocked", summary,
-            JsonSerializer.SerializeToElement(new { reviewProcessingError = reason }), [], [reason]);
+            invalidResponse
+                ? JsonSerializer.SerializeToElement(new { reviewProcessingError = reason, reviewProcessingFailure = "invalid-review-response" })
+                : JsonSerializer.SerializeToElement(new { reviewProcessingError = reason }), [], [reason]);
     }
 }

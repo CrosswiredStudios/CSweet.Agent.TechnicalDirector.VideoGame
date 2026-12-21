@@ -84,11 +84,13 @@ public sealed partial class TechnicalReviewHarnessTests
     private sealed partial class ReviewFixture
     {
         public List<JsonElement> FocusSeen { get; } = [];
+        public List<GitHistoryQuery> HistoryReads { get; } = [];
 
         public void RegisterPublishedHistory() =>
             runtime.RegisterCapability<GitHistoryQuery, GitHistoryResult>(GitWorkspaceCapabilities.History, (query, _) =>
             {
                 Assert.Equal(publication, query.Assignment.PublicationId);
+                HistoryReads.Add(query);
                 Assert.Equal(Source, query.Assignment.ExpectedCommitSha);
                 Assert.Equal(item.Id, query.Assignment.WorkItemId);
                 if (query.CommitSha is not null && query.CommitSha != Source)

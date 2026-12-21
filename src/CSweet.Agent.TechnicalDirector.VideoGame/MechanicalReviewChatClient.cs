@@ -123,15 +123,24 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             var guidance = "Summarize the supplied excerpt and cite concrete defects visible here. For input handlers and tests, check the actual event target and whether a prohibited state can skip an assertion. The final reviewer judges coverage across files.";
             if (readPatch is not null && data.TryGetProperty("page", out var recordPage) &&
                 ScenarioCaptureReview.IsRecord(recordPage.GetProperty("file").GetString()!) &&
-                (_scenarioCaptures is not null || recordPage.GetProperty("text").GetString()!.Contains("{\"contract\":", StringComparison.Ordinal)))
+                (_scenarioCaptures is not null || recordPage.GetProperty("offset").GetInt32() > 0 ||
+                 recordPage.GetProperty("text").GetString()!.Contains("{\"contract\":", StringComparison.Ordinal)))
             {
                 _scenarioCaptures ??= new(await readPatch(cancellationToken));
-                var captureInput = (ChatMessage[])input.Clone();
-                captureInput[0] = new(ChatRole.System, input[0].Text +
-                    " Inspect the Chromium measurements and their diff side. A capture evidence reference supplies the existing judgment for those exact bytes. " +
-                    "Keep failed or unmeasured cases, questions and blockers. Evaluate surrounding document claims independently.");
-                var reviewed = await _scenarioCaptures.ReviewAsync(captureInput, options, InnerClient, recordPage, cancellationToken);
-                if (reviewed is not null) return reviewed;
+                if (_scenarioCaptures.ContainsMeasurements(recordPage))
+                {
+                    // A history patch cannot establish what the submitted browser run observed.
+                    // This also applies to corrections and to the first resumed slice mid-record.
+                    options = options.Clone();
+                    options.Tools = null;
+                    input[0] = new(ChatRole.System, input[0].Text +
+                        " Inspect the Chromium measurements and their diff side. A capture evidence reference supplies the existing judgment for those exact bytes. " +
+                        "Keep failed or unmeasured cases, questions and blockers. Evaluate surrounding document claims independently. " +
+                        "Use only the supplied section. Record cross-file and provenance questions for the final reviewer. " +
+                        "Return the complete JSON assessment without tool requests.");
+                    var reviewed = await _scenarioCaptures.ReviewAsync(input, options, InnerClient, recordPage, cancellationToken);
+                    if (reviewed is not null) return reviewed;
+                }
             }
             if (section is not null)
             {
@@ -144,7 +153,8 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             }
             if (schema.GetProperty("properties").TryGetProperty("criteria", out _))
             {
-                guidance = decisionGuidance + " Treat explicit source, target, input and state limits in the approved requirements and assumptions as part of the contract, including when the shorter acceptance sentence omits them. " +
+                guidance = decisionGuidance + " Resolve material questions from the file assessments using current evidence. Use Git history for provenance when needed. " +
+                    "Treat explicit source, target, input and state limits in the approved requirements and assumptions as part of the contract, including when the shorter acceptance sentence omits them. " +
                     "For local preview verification the browser and its child server use the assigned guest's loopback. Separate VMs cannot supply that listener. A same-guest process can: check whether the supported flow or current evidence actually establishes that precondition. " +
                     "Apply the same test to prior filesystem state. Do not require an adversarial fixture for a state outside the declared starting conditions. Preserve useful hardening as advisory; if evidence is genuinely inconclusive, identify the independent check that would settle the required behavior. " +
                     "If the declared environment assumes input is scoped to one surface, follow the actual event propagation. A focused positive test proves only that input on the allowed surface works. " +

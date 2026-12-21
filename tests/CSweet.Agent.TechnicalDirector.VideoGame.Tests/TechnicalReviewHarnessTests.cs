@@ -504,6 +504,8 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     FileCalls++;
                     if (Change is "shared-capture-finding" or "repeated-observation")
                     {
+                        if (prompt.TryGetProperty("captureEvidence", out _) && r.TryGetProperty("tools", out var offered))
+                            Assert.DoesNotContain("git_show", offered.GetRawText());
                         var sectionText = page.GetProperty("text").GetString()!;
                         CapturePayloadSeen += sectionText.Count(c => c == '~');
                         if (sectionText.Contains("independent-document-assertion"))
@@ -520,6 +522,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 }
                 else if (!prompt.TryGetProperty("candidateSourceIndex", out _)) Decisions++;
                 if (inference is not null) return await inference(r, ct);
+                if (Change == "game-over" && GameOverTurn(prompt, messages, r) is { } turn) return turn;
                 if (Change == "shared-capture-finding" && prompt.TryGetProperty("candidateSourceIndex", out _))
                 {
                     if (!messages.Any(m => m.GetProperty("role").GetString() == "tool"))

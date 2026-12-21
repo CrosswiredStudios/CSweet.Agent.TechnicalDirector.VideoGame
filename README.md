@@ -1,4 +1,4 @@
-# Technical Director 6.27.1
+# Technical Director 6.27.2
 
 [Version 6.26.0](releases/6.26.0.md) · Victor requests board access to `work.flow-metrics.read.v1` for delivery, revision and cost evidence. He weighs technical risk before writing provisional tickets and can return a reason to wait. Ordinary planning continues if the optional observations are unavailable. Review the new read permission in Installed Agents.
 
@@ -123,7 +123,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.27.1`
+- Version: `6.27.2`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -178,7 +178,7 @@ Keep `csweet-plugin.json` at the repository root. Import a reviewed GitHub commi
 clone this repository as an immediate child of C-Sweet's configured local agent catalog. Review
 the exact manifest, grants, activation mode, and source before approving installation.
 
-Built with `CSweet.Agent.SDK` 5.69.0, `CSweet.WorkManagement.Contracts` 5.28.0, and the bundled video-game extension source.
+Built with `CSweet.Agent.SDK` 5.69.1, `CSweet.WorkManagement.Contracts` 5.28.0, and the bundled video-game extension source.
 
 
 ## Extension ownership and isolated builds
@@ -421,3 +421,7 @@ Use `git_blame` to trace assigned lines to their last edit and `git_show` to ins
 ## Technical review in [version 6.27.1](releases/6.27.1.md)
 
 Victor reviews identical browser observations once per candidate across Markdown paths. He still checks each document's claims. On a revision, he considers the platform's comparison with the previous review when selecting source and checking earlier findings. A missing or stale comparison leaves the ordinary review intact. The current evidence and all acceptance criteria still determine the decision.
+
+## Review recovery in [version 6.27.2](releases/6.27.2.md)
+
+Victor assesses sections containing browser measurements from the supplied record and carries questions into the final review. Code inspection and the final reviewer retain Git access. The SDK validates the final answer separately from Git tool narration and shares successful reads of the same query within one authorized review. If the final answer remains invalid after corrections, Victor reports `reviewProcessingFailure` as `invalid-review-response` so Headquarters can schedule a bounded retry. Only accepted sections are reusable and every verdict still requires current source, target and assignment checks.
