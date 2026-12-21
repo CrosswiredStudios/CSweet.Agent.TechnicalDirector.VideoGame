@@ -16,10 +16,11 @@ internal sealed class ScenarioCaptureReview
     private sealed record Occurrence(int Offset, string Line, Capture Capture);
     private readonly Dictionary<string, List<Occurrence>> _files = new(StringComparer.Ordinal);
 
+    // The scenario runner discovers active records anywhere in the source tree.
+    // A Markdown path only makes a file eligible for inspection, never for reuse.
     internal static bool IsRecord(string file) =>
-        (file.StartsWith("a/docs/scenario-records/", StringComparison.Ordinal) && file.Contains(".md b/docs/scenario-records/", StringComparison.Ordinal)
-        || file.StartsWith("a/docs/qa/", StringComparison.Ordinal) && file.Contains(".md b/docs/qa/", StringComparison.Ordinal))
-        && file.EndsWith(".md", StringComparison.Ordinal);
+        file.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ||
+        file.EndsWith(".md\"", StringComparison.OrdinalIgnoreCase);
 
     internal ScenarioCaptureReview(string patch)
     {
@@ -46,9 +47,13 @@ internal sealed class ScenarioCaptureReview
                     {
                         using var doc = JsonDocument.Parse(raw[1..]);
                         var root = doc.RootElement;
-                        if (root.TryGetProperty("build", out var build) && build.ValueKind == JsonValueKind.String &&
+                        if (root.TryGetProperty("contract", out var contract) && contract.ValueKind == JsonValueKind.Number &&
+                            contract.TryGetInt32(out var version) && version == CSweet.Agent.SDK.BrowserScenarios.ContractVersion &&
+                            root.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() == root.EnumerateObject().Count() &&
+                            root.TryGetProperty("build", out var build) && build.ValueKind == JsonValueKind.String &&
                             build.GetString() is { Length: 64 } id && id.All(Uri.IsHexDigit) &&
-                            root.TryGetProperty("scenarios", out var scenarios) && scenarios.ValueKind == JsonValueKind.Array)
+                            root.TryGetProperty("scenarios", out var scenarios) && scenarios.ValueKind == JsonValueKind.Array &&
+                            scenarios.GetArrayLength() > 0 && scenarios.EnumerateArray().All(s => s.ValueKind == JsonValueKind.Object))
                             copies[raw] = capture = new(id, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw[1..]))), []);
                     }
                     catch (JsonException) { } // Malformed evidence stays visible in the ordinary review.
@@ -98,7 +103,11 @@ internal sealed class ScenarioCaptureReview
                     var raw = span.Line[pos..stop];
                     var slice = WithPage(messages, raw, span.Offset + pos, new { build = span.Capture.Build,
                         sha256 = span.Capture.Digest, diffSide = span.Line[0], captureOffset = pos });
-                    var response = await client.GetResponseAsync(slice, options, ct);
+                    // This judgment is shared across documents. It must depend only on the
+                    // measurement, its diff side and the ticket, never on one copy's Git history.
+                    var captureOptions = options.Clone();
+                    captureOptions.Tools = null;
+                    var response = await client.GetResponseAsync(slice, captureOptions, ct);
                     var notes = ReadJudgment(response);
                     if (notes is null)
                         return response; // The normal SDK schema-correction loop receives the failed judgment.
@@ -117,8 +126,11 @@ internal sealed class ScenarioCaptureReview
         if (evidence.Count == 0) return null;
         var tail = text[consumed..];
         prose.Append(tail);
-        if (!containsProse && string.IsNullOrWhiteSpace(tail) && evidence.Count == 1)
-            return new(new ChatMessage(ChatRole.Assistant, evidence[0]["judgment"]!.ToJsonString()));
+        // Different lengths of surrounding prose shift the page boundaries in each copy.
+        // Reassemble already judged slices without another model call. If the union exceeds
+        // the response contract, use the ordinary synthesis with all findings preserved.
+        if (!containsProse && string.IsNullOrWhiteSpace(tail) && Combine(evidence) is { } combined)
+            return new(new ChatMessage(ChatRole.Assistant, combined));
         var request = WithPage(messages, prose.ToString(), offset, evidence);
         var review = await client.GetResponseAsync(request, options, ct);
         var blockers = evidence.SelectMany(e => e["judgment"]!["blockingFindings"]!.AsArray()).ToList();
@@ -130,17 +142,42 @@ internal sealed class ScenarioCaptureReview
         return new(new ChatMessage(ChatRole.Assistant, pageJudgment.ToJsonString())) { FinishReason = review.FinishReason };
     }
 
+    private static string? Combine(List<JsonObject> evidence)
+    {
+        var notes = evidence.Select(e => e["judgment"]!.AsObject()).ToArray();
+        if (notes.Length == 1) return notes[0].ToJsonString();
+        var summary = string.Join("\n", notes.Select(n => n["summary"]!.GetValue<string>()).Distinct(StringComparer.Ordinal));
+        if (summary.Length > 16000) return null;
+        var merged = new JsonObject { ["summary"] = summary };
+        foreach (var key in new[] { "observations", "questions", "blockingFindings" })
+        {
+            var values = new JsonArray();
+            foreach (var value in notes.SelectMany(n => n[key]!.AsArray()))
+            {
+                if (values.Any(v => JsonNode.DeepEquals(v, value))) continue;
+                if (values.Count == 16) return null;
+                values.Add(value!.DeepClone());
+            }
+            merged[key] = values;
+        }
+        var json = merged.ToJsonString(PromptJson);
+        return json.Length <= 128000 ? json : null;
+    }
+
     private static JsonObject? ReadJudgment(ChatResponse response)
     {
-        static bool Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s);
+        static bool Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) &&
+            !string.IsNullOrWhiteSpace(s) && s.Length <= 16000;
         try
         {
-            if (response.FinishReason == ChatFinishReason.Length || JsonNode.Parse(response.Text) is not JsonObject value) return null;
+            if (response.FinishReason == ChatFinishReason.Length || response.Text.Length > 128000 ||
+                JsonNode.Parse(response.Text) is not JsonObject value) return null;
             return value.Count == 4 && Text(value["summary"]) &&
-                value["observations"] is JsonArray observations && observations.All(Text) &&
-                value["questions"] is JsonArray questions && questions.All(Text) &&
-                value["blockingFindings"] is JsonArray findings && findings.All(f => f is JsonObject { Count: 4 } &&
-                    Text(f["path"]) && Text(f["problem"]) && Text(f["evidence"]) && Text(f["correction"])) ? value : null;
+                value["observations"] is JsonArray { Count: <= 16 } observations && observations.All(Text) &&
+                value["questions"] is JsonArray { Count: <= 16 } questions && questions.All(Text) &&
+                value["blockingFindings"] is JsonArray { Count: <= 16 } findings && findings.All(f => f is JsonObject { Count: 4 } &&
+                    Text(f["path"]) && f["path"]!.GetValue<string>().Length <= 2048 &&
+                    Text(f["problem"]) && Text(f["evidence"]) && Text(f["correction"])) ? value : null;
         }
         catch (Exception e) when (e is JsonException or ArgumentException) { return null; }
     }

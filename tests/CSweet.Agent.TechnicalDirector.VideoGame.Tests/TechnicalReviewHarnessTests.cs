@@ -421,7 +421,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         Assert.Equal(1, fixture.Decisions);
     }
 
-    private sealed class ReviewFixture
+    private sealed partial class ReviewFixture
     {
         private readonly AgentTestRuntime runtime = new();
         private WorkExecutionAssignment assignment;
@@ -485,6 +485,8 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 PromptCharacters += size;
                 Peak = Math.Max(Peak, size);
                 var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
+                if (prompt.TryGetProperty("reviewChanges", out var changes) && changes.ValueKind == JsonValueKind.Object)
+                    FocusSeen.Add(changes.Clone());
                 if (prompt.TryGetProperty("reference", out _) && !prompt.TryGetProperty("page", out _) && FailedCalls < DecisionFailures)
                 {
                     FailedCalls++;
@@ -500,7 +502,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 if (prompt.TryGetProperty("page", out var page))
                 {
                     FileCalls++;
-                    if (Change == "shared-capture-finding")
+                    if (Change is "shared-capture-finding" or "repeated-observation")
                     {
                         var sectionText = page.GetProperty("text").GetString()!;
                         CapturePayloadSeen += sectionText.Count(c => c == '~');
@@ -656,10 +658,10 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
             if (prompt.TryGetProperty("page", out var page))
             {
                 var text = page.GetProperty("text").GetString()!;
-                if (Change == "shared-capture-finding" && prompt.TryGetProperty("captureEvidence", out var capture) &&
+                if (Change is "shared-capture-finding" or "repeated-observation" && prompt.TryGetProperty("captureEvidence", out var capture) &&
                     capture.ValueKind == JsonValueKind.Object && text.Contains("\"passed\":false"))
                     return new { summary = "The recorded scenario failed.", observations = Array.Empty<string>(),
-                        questions = Array.Empty<string>(), blockingFindings = new[] { new { path = "docs/scenario-records/4.md",
+                        questions = Array.Empty<string>(), blockingFindings = new[] { new { path = Change == "repeated-observation" ? "docs/observation-life-loss.md" : "docs/scenario-records/4.md",
                             problem = "Chromium reported a failing scenario", evidence = "passed is false", correction = "Fix the failing scenario." } } };
                 if (Change == "consumer-finding" && text.Contains("export function onReady"))
                 {

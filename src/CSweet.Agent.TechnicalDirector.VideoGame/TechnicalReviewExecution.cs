@@ -39,9 +39,17 @@ public sealed partial class SpecialistAgent
                     throw new InvalidOperationException("The full test input does not match the assigned publication.");
                 return source.DiffSummary;
             }
+            async Task<ReviewChanges?> Changes(CancellationToken ct)
+            {
+                var hints = assignment.Evidence.Where(e => e.Kind == ReviewVerification.HistoryKind &&
+                    e.Name == ReviewChanges.Name).ToArray();
+                if (hints is not [var hint]) return null;
+                await ReadReviewPatch(ct);
+                return ReviewChanges.Read(hint.Value, source!);
+            }
             var result = await DeliveryTaskTechnicalReview.ExecuteAsync(assignment, context,
                 new MechanicalReviewChatClient(new ReviewInferenceClient(context.CreateChatClient(new AgentLlmSelection(Settings.GetGuid("llmProviderId") ??
-                    throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel")))), ReadReviewPatch), token);
+                    throw new InvalidOperationException("Configure an approved review provider."), Settings.GetString("llmModel")))), ReadReviewPatch, Changes), token);
             if (source is not null && result.Value?.Deserialize<WorkExecutionOutcomeV1>(JsonSerializerOptions.Web) is { } verdict &&
                 (verdict.Output.GetProperty("sourceCommitSha").GetString() != source.CandidateCommitSha ||
                  verdict.Output.GetProperty("targetCommitSha").GetString() != source.TargetCommitSha))

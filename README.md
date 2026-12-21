@@ -1,4 +1,4 @@
-# Technical Director 6.27.0
+# Technical Director 6.27.1
 
 [Version 6.26.0](releases/6.26.0.md) · Victor requests board access to `work.flow-metrics.read.v1` for delivery, revision and cost evidence. He weighs technical risk before writing provisional tickets and can return a reason to wait. Ordinary planning continues if the optional observations are unavailable. Review the new read permission in Installed Agents.
 
@@ -123,7 +123,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.27.0`
+- Version: `6.27.1`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -417,3 +417,7 @@ The `review-evidence-v1` specialization advertises support through the existing 
 ## Git history in [version 6.27.0](releases/6.27.0.md)
 
 Use `git_blame` to trace assigned lines to their last edit and `git_show` to inspect the commit message, first-parent patch and accessible tickets. Both tools use the read-only `git.history.read.v1` capability in Agent SDK 5.69.0. History provides context only. It grants no approval or write access.
+
+## Technical review in [version 6.27.1](releases/6.27.1.md)
+
+Victor reviews identical browser observations once per candidate across Markdown paths. He still checks each document's claims. On a revision, he considers the platform's comparison with the previous review when selecting source and checking earlier findings. A missing or stale comparison leaves the ordinary review intact. The current evidence and all acceptance criteria still determine the decision.

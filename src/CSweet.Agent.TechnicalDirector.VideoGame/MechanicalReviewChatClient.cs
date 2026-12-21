@@ -6,7 +6,8 @@ using Microsoft.Extensions.AI;
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 // Measurements supplement the independent review; they never approve a candidate or run code.
-internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<CancellationToken, Task<string>>? readPatch = null) : DelegatingChatClient(inner)
+internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<CancellationToken, Task<string>>? readPatch = null,
+    Func<CancellationToken, Task<ReviewChanges?>>? readChanges = null) : DelegatingChatClient(inner)
 {
     private readonly ReviewTestSources _testSources = new();
     private (string Decision, List<object> Evidence)? _selectedSource;
@@ -112,9 +113,17 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             var data = evidence.RootElement;
             _testSources.Observe(data);
             _interactionSource.Observe(data);
+            if (data.TryGetProperty("page", out var header) && header.GetProperty("file").GetString() == "(patch)" &&
+                header.GetProperty("offset").GetInt32() == 0 &&
+                Regex.IsMatch(header.GetProperty("text").GetString()!, @"\AReview base: (?:[a-f0-9]{40}|[a-f0-9]{64})\r?\n\z"))
+                return new(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new {
+                    summary = header.GetProperty("text").GetString()!.TrimEnd(),
+                    blockingFindings = Array.Empty<object>(), observations = Array.Empty<string>(), questions = Array.Empty<string>()
+                })));
             var guidance = "Summarize the supplied excerpt and cite concrete defects visible here. For input handlers and tests, check the actual event target and whether a prohibited state can skip an assertion. The final reviewer judges coverage across files.";
             if (readPatch is not null && data.TryGetProperty("page", out var recordPage) &&
-                ScenarioCaptureReview.IsRecord(recordPage.GetProperty("file").GetString()!))
+                ScenarioCaptureReview.IsRecord(recordPage.GetProperty("file").GetString()!) &&
+                (_scenarioCaptures is not null || recordPage.GetProperty("text").GetString()!.Contains("{\"contract\":", StringComparison.Ordinal)))
             {
                 _scenarioCaptures ??= new(await readPatch(cancellationToken));
                 var captureInput = (ChatMessage[])input.Clone();
@@ -170,6 +179,23 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 options = options.Clone();
                 options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.SerializeToElement(bounded), format.SchemaName);
                 var decision = JsonNode.Parse(data.GetRawText())!.AsObject();
+                var changes = readChanges is null ? null : await readChanges(cancellationToken);
+                if (decision["reference"]?["reviewContext"] is JsonArray context)
+                {
+                    // Discard stale comparison hints. Leave prior reviews, current source and measurements intact.
+                    for (var i = context.Count - 1; i >= 0; --i)
+                        if (context[i]?["name"]?.GetValue<string>() == ReviewChanges.Name &&
+                            context[i]?["kind"]?.GetValue<string>() == CSweet.WorkManagement.Contracts.ReviewVerification.HistoryKind)
+                            context.RemoveAt(i);
+                }
+                if (changes is not null)
+                {
+                    decision["reviewChanges"] = JsonSerializer.SerializeToNode(changes, PromptJson);
+                    guidance += " Start with reviewChanges, earlier findings and the tests of each repair. Trace changed behavior through callers and shared state. " +
+                        "An entry absent from the new diff may have been reverted or integrated elsewhere. Verify it in current source. " +
+                        "Use prior observations to avoid repeating resolved advice. Recheck every criterion and report new regressions. " +
+                        "If the target changed, assess interactions with the new target even for identical diff entries. A comparison never proves safety.";
+                }
                 if (findings > 0 && readPatch is not null)
                 {
                     var lines = CandidateSourceEvidence.Select(await readPatch(cancellationToken), data.GetProperty("findings"));
@@ -191,7 +217,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                     {
                         var reader = new CandidateEvidenceReader(await readPatch(cancellationToken),
                             _scenarioCaptures is null ? null : _scenarioCaptures.ForSourceRead);
-                        _selectedSource = (key, await reader.SelectAsync(InnerClient, data, cancellationToken));
+                        _selectedSource = (key, await reader.SelectAsync(InnerClient, data, cancellationToken, changes));
                     }
                     decision["selectedSourceEvidence"] = JsonSerializer.SerializeToNode(_selectedSource.Value.Evidence, PromptJson);
                     guidance += " Use selectedSourceEvidence to trace the exact candidate assertions, callers and helpers. " +
