@@ -214,6 +214,10 @@ public sealed partial class SpecialistAgent
         if (progressivePlanning)
         {
             var scope = progressive.Deserialize<ProgressivePlanningRequest>(PlanningJson)!;
+            if (scope.Provisional && (!scope.Adaptive || scope.Phase != "Story" ||
+                sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
+                board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId))
+                return AgentCoordinationTurnResult.Blocked("Only the current board manager may request provisional Story detail.");
             try
             {
                 if (PlanningStoryReviewPin(artifact.Payload, scope.Phase, members) is { } pin)
