@@ -1,6 +1,6 @@
-# Technical Director 6.27.6
+# Technical Director 6.27.7
 
-[Version 6.26.0](releases/6.26.0.md) · Victor requests board access to `work.flow-metrics.read.v1` for delivery, revision and cost evidence. He weighs technical risk before writing provisional tickets and can return a reason to wait. Ordinary planning continues if the optional observations are unavailable. Review the new read permission in Installed Agents.
+[Version 6.27.7](releases/6.27.7.md) · Victor plans project-specific browser behavior and fixtures around the shared SDK runner and its generated record.
 
 [Version 6.25.3](releases/6.25.3.md) · Document assignments now use the supplied description, constraints, evidence and acceptance criteria. A concise response can use the requested layout without filling unrelated sections. Invalid drafts are distinguished from missing inputs and approval decisions.
 
@@ -123,7 +123,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.27.6`
+- Version: `6.27.7`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open

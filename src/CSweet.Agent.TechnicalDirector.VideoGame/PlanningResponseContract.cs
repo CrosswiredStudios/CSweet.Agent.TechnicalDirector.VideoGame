@@ -7,7 +7,7 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 public sealed partial class SpecialistAgent
 {
-    internal const string PlanningAuthorityPolicy = """
+    internal const string PlanningAuthorityPolicy = ImplementationBrief.BrowserOwnership + "\n" + """
         Inspect the existing setup and build evidence. Establish the runtime, dependencies, restore, validation,
         output directory and launch method together with the first independently runnable slice. Include the
         approved repository declaration on that same deliverable when required. Reuse working configuration.
@@ -41,11 +41,8 @@ public sealed partial class SpecialistAgent
         behavior in the running build: input, gameplay, physics, collisions, audio or UI behavior, and every criterion
         that a record of a run must report (what was observed, measured or heard while the build ran). A recorded
         observation is only as good as the run behind it: never leave such a criterion out because the deliverable is
-        a document. For those criteria the engineer builds the shared browser scenario harness, its runner judges each
-        check from emitted events and generates the record's measured section, and QA repeats the same run.
-        Identify where the shared runner comes from. Reuse an existing runner when one is evidenced. On a fresh project,
-        assign its minimum common entry point to one engineer ticket upstream of every scenario that invokes it, and
-        include that dependency in the graph. Keep each feature's events and scenario assertions on the feature ticket. Leave the
+        a document. Assign the project's minimum common entry point once with the first runnable slice and
+        link only consumers of that entry point. The SDK supplies the shared runner. Leave the
         list empty only when no criterion depends on observed behavior; QA then judges from the build, tests, source and
         browser startup. Interaction criteria need browserVerification canvas or page. A pure research note that
         observes no build of this project remains video-game.research-spike.v1 without interaction criteria.

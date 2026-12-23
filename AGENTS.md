@@ -6,7 +6,12 @@ This repository contains one standalone C-Sweet protocol-v2 agent. Its purpose i
 
 ## Invariants
 
-- Keep `com.csweet.video-game-technical-director` and version `6.27.6` synchronized between agent code,
+- Apply SOLID to agent behavior and the work it plans and reviews. Check SDK capabilities first.
+  Separate project behavior, evidence generation and validation through small public contracts.
+  Assign each generated block one writer. Keep site and fixture targets distinct, validate
+  retained evidence read-only and preserve independent QA.
+
+- Keep `com.csweet.video-game-technical-director` and version `6.27.7` synchronized between agent code,
   `csweet-plugin.json`, tests, and releases.
 - The root manifest is the reviewed authority request. Keep `provides`, `requires`, events,
   configuration, credentials, web access, and UI contributions synchronized with implementation

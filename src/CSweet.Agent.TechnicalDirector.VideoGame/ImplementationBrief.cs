@@ -6,7 +6,17 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 internal static class ImplementationBrief
 {
-    internal const string Guidance = """
+    internal const string BrowserOwnership = """
+        Apply single responsibility to browser evidence. The SDK already supplies Chromium execution,
+        check evaluation and the sole writer of the csweet:observed record. Use window.csweetScenarios.run()
+        to supply scenario events, checks and evidence indexes. Keep feature assertions with their feature.
+        Reuse existing adapters. Assign only missing project-specific wiring, never a second platform runner,
+        evaluator or record generator. When a harness or fixture is itself required, prove its public behavior
+        in isolation and derive any extra presentation from the same capture. Keep fixture and site targets
+        separate. Verify retained evidence read-only. Independent QA repeats the run on the same target.
+        """;
+
+    internal const string Guidance = BrowserOwnership + "\n" + """
         You own engine, language and library selection. Choose on fit to mechanics, game complexity, target platforms and maintenance cost. Coordinate the first approved runnable slice with the Producer, including project setup, reproducible restore and a lockfile if the selected toolchain uses one. An empty repository is expected.
         For web games, suggest Chromium-only browser verification. Do not add a cross-browser matrix
         or real-device certification to requirements, acceptance criteria, implementation briefs or QA
