@@ -204,6 +204,9 @@ public sealed partial class SpecialistAgent
             A report or feasibility note that records several observations needs every feature it observes.
             Trace each conjunct in the verification scope back to the leaf that produces it, including split outputs.
             A necessary input may appear later in the list. Code orders the acyclic graph. Leave independent outputs parallel.
+            Compare planned edits. Sharing a file alone never creates a dependency. Link a consumer to the
+            earliest task providing a required interface, entry point or test adapter. Keep unrelated
+            registration and feature evidence independently extensible.
             Read the consumer's scope and its verification needs. The SDK supplies the shared scenario runner.
             Link consumers to the project adapter and runnable shell they actually use. Standalone fixture proof needs no site shell.
             Omit empty rows and edges already listed under existingInputs. Return routes:[] when no additions are needed. Use the earliest sufficient output. A controlled-input test can exercise an input handler before any menu exists.

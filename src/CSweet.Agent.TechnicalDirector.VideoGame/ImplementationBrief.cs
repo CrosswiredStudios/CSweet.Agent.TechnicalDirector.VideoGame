@@ -14,6 +14,9 @@ internal static class ImplementationBrief
         evaluator or record generator. When a harness or fixture is itself required, prove its public behavior
         in isolation and derive any extra presentation from the same capture. Keep fixture and site targets
         separate. Verify retained evidence read-only. Independent QA repeats the run on the same target.
+        Use one feature registration and one declaration per independently added scenario. The developer
+        can discover tests/browser-scenarios/*.json by build and record. Reuse the SDK aggregate and
+        read-only assertions. Adding a scenario must not require editing totals or lists in other features.
         """;
 
     internal const string Guidance = BrowserOwnership + "\n" + """
@@ -36,6 +39,14 @@ internal static class ImplementationBrief
         Outcome: one observable deliverable, its boundary and what is out of scope.
         Context: relevant repository paths, types, members, interfaces and existing behavior to update.
         Distinguish verified symbols from proposed locations; never invent repository inspection.
+        Include a separate line within Context naming only likely writes as comma-separated relative paths
+        beginning with "Planned edits:". Omit unknown paths. Include tests and generated outputs.
+        For the first runnable slice define the smallest stable interfaces and assign each shared entry
+        point to one owner. Use replaceable modules and registration through those interfaces. Keep each
+        later feature, its checks and its scenario isolated. Use hard prerequisites only for outputs needed
+        to implement or prove an outcome. Shared files alone are a scheduling hint. Partition competing edits
+        before adding a dependency. Where two tasks genuinely require a new interface, assign it to the
+        earliest verifiable provider and make both consumers depend on that result.
         Pseudocode: concrete ordered steps, state/data flow, conditions and relevant failure handling.
         Assumptions: prerequisite results and API/data assumptions the developer must recheck against
         the current workspace, including what evidence would invalidate them.
