@@ -7,12 +7,13 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame;
 public sealed partial class SpecialistAgent
 {
     internal sealed record PlanningQuestionDisposition(int Index, string Disposition, string Reason,
-        IReadOnlyList<int> EvidenceIndexes, IReadOnlyList<int> WorkIndexes, string? Check = null);
+        IReadOnlyList<int> EvidenceIndexes, IReadOnlyList<int> WorkIndexes, string? Check = null, int? EvidenceWorkIndex = null);
     internal sealed record PlanningQuestionAssessment(IReadOnlyList<PlanningQuestionDisposition> Questions);
     private sealed record PlanningReviewEvidence(string Kind, string Text);
     private sealed record PlanningQuestionReviewResult(IReadOnlyList<string> AuthorityQuestions,
         IReadOnlyList<PlanningFollowUp> FollowUps, IReadOnlyList<string> Conflicts);
-    private sealed record PlanningFollowUp(string Question, string Check, IReadOnlyList<string> ScopeKeys, IReadOnlyList<string> Evidence);
+    private sealed record PlanningFollowUp(string Question, string Check, IReadOnlyList<string> ScopeKeys,
+        IReadOnlyList<string> Evidence, string? EvidenceOwner);
 
     private sealed record PlanningDirectionOverlay(string OutlineDigest, IReadOnlyList<string> Directions);
 
@@ -67,6 +68,8 @@ public sealed partial class SpecialistAgent
             Require(!string.IsNullOrWhiteSpace(x.Reason), "Give a nonblank reason.");
             Require(ValidIndexes(x.EvidenceIndexes, evidenceCount), "Supply unique evidenceIndexes from the evidence list.");
             Require(ValidIndexes(x.WorkIndexes, workCount), "Supply unique workIndexes from the work list.");
+            Require(x.EvidenceWorkIndex is not int owner || x.Disposition == "follow-up" && x.WorkIndexes.Contains(owner),
+                "Only a follow-up can select an evidenceWorkIndex from its related workIndexes.");
             if (x.Disposition == "follow-up")
             {
                 Require(!string.IsNullOrWhiteSpace(x.Check), "Provide a verifiable follow-up check.");
@@ -118,7 +121,10 @@ public sealed partial class SpecialistAgent
             Use authority for a concrete decision reserved to management that is necessary now. Cite its basis and affected work.
             Use follow-up for a verifiable open question or future concern that affects an approved requirement. Cite that basis
             and specify the observation or deliverable that will answer it.
-            Select the existing work that can produce the evidence, or use empty workIndexes if it needs an owned follow-up.
+            workIndexes identify related work for tracking. For a follow-up select one evidenceWorkIndex from that list
+            only when its own approved deliverable produces the actual answer. Use null for a future approval, a
+            management decision or another deliverable with no current producer. Documenting a pending gate or
+            providing inputs for a future decision cannot satisfy it. An unassigned check stays with the manager.
             Use resolved when the accepted sources already answer the question or it concerns optional changes with no action under the current plan.
             Cite only supplied indexes. Do not invent evidence, assign authority, change scope or treat a proposal as approval.
             """ +
@@ -133,7 +139,8 @@ public sealed partial class SpecialistAgent
         return new(result.Questions.Where(x => x.Disposition == "authority" && x.Index < questions.Length)
                 .Select(x => questions[x.Index]).ToArray(),
             result.Questions.Where(x => x.Disposition == "follow-up").Select(x => new PlanningFollowUp(reviewItems[x.Index],
-                x.Check!, x.WorkIndexes.Select(i => work[i].ProposalKey).ToArray(), Cited(x))).ToArray(),
+                x.Check!, x.WorkIndexes.Select(i => work[i].ProposalKey).ToArray(), Cited(x),
+                x.EvidenceWorkIndex is int owner ? work[owner].ProposalKey : null)).ToArray(),
             result.Questions.Where(x => x.Disposition == "conflict")
                 .Select(x => x.Reason + " Affected work: " + string.Join(", ", x.WorkIndexes.Select(i => work[i].Title)) +
                     ". Recorded basis: " + string.Join(" | ", Cited(x))).ToArray());

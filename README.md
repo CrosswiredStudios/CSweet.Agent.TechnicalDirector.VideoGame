@@ -1,4 +1,6 @@
-# Technical Director 6.28.0
+# Technical Director 6.28.1
+
+[Version 6.28.1](releases/6.28.1.md) · Follow-ups identify related work separately from a specific evidence owner. The manager retains unassigned obligations.
 
 [Version 6.28.0](releases/6.28.0.md) · Victor plans a runnable foundation, identifies likely edits and separates feature work that can proceed independently.
 
@@ -123,7 +125,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.28.0`
+- Version: `6.28.1`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -178,7 +180,7 @@ Keep `csweet-plugin.json` at the repository root. Import a reviewed GitHub commi
 clone this repository as an immediate child of C-Sweet's configured local agent catalog. Review
 the exact manifest, grants, activation mode, and source before approving installation.
 
-Built with `CSweet.Agent.SDK` 5.70.0, `CSweet.WorkManagement.Contracts` 5.29.0, and the bundled video-game extension source.
+Built with `CSweet.Agent.SDK` 5.70.0, `CSweet.WorkManagement.Contracts` 5.30.0, and the bundled video-game extension source.
 
 
 ## Extension ownership and isolated builds

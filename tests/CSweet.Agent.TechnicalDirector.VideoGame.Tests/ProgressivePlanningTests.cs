@@ -44,6 +44,23 @@ public sealed partial class ProgressivePlanningTests
     }
 
     [Fact]
+    public void Planning_follow_ups_can_wait_but_a_required_project_check_must_have_one_producer()
+    {
+        var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["Record the stack choice."] };
+        var task = new SpecialistAgent.StoryTaskDraft("Publish feasibility", "Record pending approvals.",
+            VideoGameWorkItemTypeKeys.Task, VideoGameRoleKeys.TechnicalDirector, [], [], [0], [], "none", [], [], []);
+        string[] checks = ["Record the trade-offs.", "Obtain a future decision."];
+        var assigned = task with { PlanningCheckIndexes = [0] };
+        var bound = SpecialistAgent.BindStoryTasks(new([assigned]), story, [], planningChecks: checks, requiredChecks: [checks[0]]);
+        Assert.Equal(new[] { story.AcceptanceCriteria[0], checks[0] }, Assert.Single(bound.Items).AcceptanceCriteria);
+        Assert.Throws<InvalidOperationException>(() =>
+            SpecialistAgent.BindStoryTasks(new([task]), story, [], planningChecks: checks, requiredChecks: [checks[0]]));
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.BindStoryTasks(
+            new([assigned with { PlanningCheckIndexes = [0, 1] }, task with { PlanningCheckIndexes = [1] }]),
+            story, [], planningChecks: checks, requiredChecks: [checks[0]]));
+    }
+
+    [Fact]
     public void First_increment_binds_executable_tasks_to_the_frozen_Story_and_criteria()
     {
         var story = Scope().Plan.DeliveryItems[1] with { AcceptanceCriteria = ["The scene responds to input.", "Record the observed response."] };

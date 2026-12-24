@@ -36,7 +36,8 @@ public sealed partial class SpecialistAgent
 
     internal static ProgressiveStoryIndex BindStoryTasks(StoryTaskDrafts draft, GameProposedWorkItemV1 story,
         IReadOnlyList<GameProposedWorkItemV1> prior, ProjectStack? setup = null, IReadOnlyList<string>? technicalConstraints = null,
-        IReadOnlyList<string>? planningChecks = null, bool useReviewedSetupChecks = false)
+        IReadOnlyList<string>? planningChecks = null, bool useReviewedSetupChecks = false,
+        IReadOnlyCollection<string>? requiredChecks = null)
     {
         if (draft.Tasks is not { Count: > 0 and <= 200 }) throw new InvalidOperationException("Supply one to 200 executable tasks.");
         string Key(int ordinal) => $"{story.ProposalKey}.task-{ordinal + 1}";
@@ -70,8 +71,9 @@ public sealed partial class SpecialistAgent
                 task.EarlierTaskIndexes.Select(Key).Concat(task.PriorTaskIndexes.Select(i => prior[i].ProposalKey)).ToArray())
                 { ParentProposalKey = story.ProposalKey, BrowserVerification = task.BrowserVerification, InteractionCriteria = task.InteractionCriteria });
         }
-        if (!assignedChecks.Order().SequenceEqual(Enumerable.Range(0, checks.Count)))
-            throw new InvalidOperationException("Assign each supplied planning check to exactly one evidence-producing task.");
+        if (assignedChecks.Distinct().Count() != assignedChecks.Count ||
+            checks.Where((check, i) => !assignedChecks.Contains(i) && (requiredChecks is null || requiredChecks.Contains(check))).Any())
+            throw new InvalidOperationException("Assign each required planning check exactly once and each optional check at most once.");
         if (setup is not null)
         {
             var engineers = items.Select((item, index) => (item, index)).Where(x =>

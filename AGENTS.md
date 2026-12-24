@@ -11,7 +11,7 @@ This repository contains one standalone C-Sweet protocol-v2 agent. Its purpose i
   Assign each generated block one writer. Keep site and fixture targets distinct, validate
   retained evidence read-only and preserve independent QA.
 
-- Keep `com.csweet.video-game-technical-director` and version `6.28.0` synchronized between agent code,
+- Keep `com.csweet.video-game-technical-director` and version `6.28.1` synchronized between agent code,
   `csweet-plugin.json`, tests, and releases.
 - The root manifest is the reviewed authority request. Keep `provides`, `requires`, events,
   configuration, credentials, web access, and UI contributions synchronized with implementation

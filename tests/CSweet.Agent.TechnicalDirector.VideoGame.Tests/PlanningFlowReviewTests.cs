@@ -158,6 +158,7 @@ public sealed partial class ProgressivePlanningTests
 
     [Theory]
     [InlineData("duplicate")] [InlineData("missing")] [InlineData("unknown-kind")] [InlineData("no-evidence")]
+    [InlineData("unrelated-owner")] [InlineData("authority-owner")]
     public void Question_classification_requires_exact_coverage_and_evidenced_ownership(string scenario)
     {
         var first = new SpecialistAgent.PlanningQuestionDisposition(0, "follow-up", "Accepted task.", [0], [0], "Record the observation.");
@@ -165,8 +166,10 @@ public sealed partial class ProgressivePlanningTests
         var questions = scenario switch {
             "duplicate" => new[] { first, first }, "missing" => new[] { first },
             "unknown-kind" => new[] { first, second with { Disposition = "approved" } },
+            "unrelated-owner" => new[] { first, second with { EvidenceWorkIndex = 1 } },
+            "authority-owner" => new[] { first with { Disposition = "authority", Check = null, EvidenceWorkIndex = 0 }, second },
             _ => new[] { first, second with { Reason = "" } } };
-        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateQuestionAssessment(new(questions), 2, 1, 2, 1));
+        Assert.Throws<InvalidOperationException>(() => SpecialistAgent.ValidateQuestionAssessment(new(questions), 2, 1, 2, 2));
     }
 }
 
