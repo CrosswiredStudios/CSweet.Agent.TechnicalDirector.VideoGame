@@ -57,7 +57,54 @@ public sealed partial class TechnicalReviewHarnessTests
         Assert.Equal(result.Diagnostics, replay.Diagnostics);
     }
 
-    private static ReviewFixture ScopedReview(string state, LocalReviewModel? model, string action = "optional")
+    [Theory, Trait("Category", "AgentHarness")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Missing_advisory_rows_require_correction_before_recording_a_verdict(bool persistent)
+    {
+        var calls = 0;
+        var fixture = ScopedReview("pass", null, "repair", messages =>
+        {
+            calls++;
+            if (calls > 1)
+            {
+                var feedback = messages.EnumerateArray().Last().GetProperty("text").GetString();
+                Assert.Contains("$.reviews[2]", feedback);
+                Assert.Contains("$.reviews[3]", feedback);
+            }
+            return persistent || calls == 1;
+        });
+        var result = await fixture.RunAsync();
+        Assert.DoesNotContain("NullReferenceException", result.Summary);
+        if (persistent)
+        {
+            Assert.Equal("blocked", result.OutcomeCode);
+            Assert.Equal("invalid-review-response", result.Output.GetProperty("reviewProcessingFailure").GetString());
+            Assert.Equal(4, calls);
+            Assert.Empty(result.Evidence);
+            return;
+        }
+        Assert.Equal("rejected", result.OutcomeCode);
+        Assert.Contains(result.Diagnostics, x => x.Contains("Observed visible count"));
+        var replay = await fixture.RunAsync();
+        Assert.True(replay.Output.GetProperty("reusedVerdict").GetBoolean());
+        Assert.Equal(result.Diagnostics, replay.Diagnostics);
+        Assert.Equal(2, calls);
+    }
+
+    [LocalReviewFact, Trait("Category", "LocalInference"), Trait("Category", "AgentHarness")]
+    public async Task Live_advisory_correction_keeps_the_observed_failure()
+    {
+        using var model = new LocalReviewModel();
+        var calls = 0;
+        var result = await ScopedReview("fail", model, malformed: _ => ++calls == 1).RunAsync();
+        Assert.InRange(calls, 2, 4);
+        Assert.Equal("rejected", result.OutcomeCode);
+        Assert.Contains(result.Diagnostics, s => s.Contains("WebGL2", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static ReviewFixture ScopedReview(string state, LocalReviewModel? model, string action = "optional",
+        Func<JsonElement, bool>? malformed = null)
     {
         var recorded = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "neon-scaffold-r2-rejection.json")));
@@ -73,15 +120,47 @@ public sealed partial class TechnicalReviewHarnessTests
         var planning = input.Planning! with { Requirements = ["Validate preview from a clean checkout in an isolated guest. The committed JSON evidence is a valid object."],
             AcceptanceCriteria = ["Chromium loads the preview and renders a dark WebGL2 frame."], Constraints = [], Verifications = [] };
         const string path = "scripts/verify-scaffold.mjs";
-        const string patch = "diff --git a/scripts/verify-scaffold.mjs b/scripts/verify-scaffold.mjs\n--- /dev/null\n+++ b/scripts/verify-scaffold.mjs\n@@ -0,0 +1,3 @@\n+// verify the preview launched by the runner\n+const result = await chromiumProbe(previewUrl);\n+if (!result.darkWebGL2Frame) throw Error('No dark WebGL2 frame');\n" +
-            "diff --git a/src/main.ts b/src/main.ts\n--- /dev/null\n+++ b/src/main.ts\n@@ -0,0 +1,3 @@\n+function sampleCentrePixel(gl: WebGL2RenderingContext) {\n+  const pixel = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); return Array.from(pixel);\n+}\n";
+        // Give history readers a complete runnable snapshot, not an excerpt with
+        // an undefined probe and a receipt for an absent package script.
+        static string Added(string file, string source)
+        {
+            var lines = source.ReplaceLineEndings("\n").Split('\n');
+            return $"diff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1,{lines.Length} @@\n+" +
+                string.Join("\n+", lines) + "\n";
+        }
+        var patch = Added(path, """
+            import { createServer } from 'node:http';
+            import { readFileSync } from 'node:fs';
+            import { execFile } from 'node:child_process';
+            import { promisify } from 'node:util';
+            const html = readFileSync(new URL('../index.html', import.meta.url));
+            const server = createServer((req,res) => res.writeHead(200, {'Content-Type':'text/html'}).end(html));
+            await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+            try {
+              const url = 'http://127.0.0.1:' + server.address().port + '/';
+              const {stdout} = await promisify(execFile)(process.env.CHROMIUM_PATH || 'chromium',
+                ['--headless','--enable-unsafe-swiftshader','--dump-dom',url], {timeout:30000});
+              if (!stdout.includes('<body data-frame="dark">')) throw Error('No dark WebGL2 frame');
+              console.log('Chromium observed dark WebGL2 frame.');
+            } finally { server.close(); }
+            """) + Added("index.html", """
+            <!doctype html><body><canvas width="32" height="32"></canvas><script>
+            const gl = document.querySelector('canvas').getContext('webgl2');
+            gl.clearColor(0.04,0.04,0.04,1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            const pixel = new Uint8Array(4);
+            gl.readPixels(16,16,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+            if (gl.getError() === gl.NO_ERROR && pixel[3] === 255 && pixel.slice(0,3).every(c => c < 24))
+              document.body.dataset.frame = 'dark';
+            </script></body>
+            """) + Added("evidence.json", """{"scenario":"preview"}""");
         var receipt = state == "pass" ? "Clean guest, preview HTTP 200, Chromium observed dark WebGL2 frame." :
             "Clean guest, preview HTTP 200, Chromium failed: No dark WebGL2 frame.";
         var candidate = JsonSerializer.SerializeToElement(new { title = "Scaffold browser verification", planning, patch,
-            source = new string('a', 40), target = new string('b', 40), files = new[] { path, "src/main.ts" },
+            source = new string('a', 40), target = new string('b', 40), files = new[] { path, "index.html", "evidence.json" },
             validations = state == "unknown" ? Array.Empty<GitValidationResult>() :
-                [new GitValidationResult("npm run verify:scaffold", state == "pass", state == "pass" ? 0 : 1, receipt)] }, Json);
-        return new ReviewFixture(2, 0, async (request, ct) =>
+                [new GitValidationResult("node scripts/verify-scaffold.mjs", state == "pass", state == "pass" ? 0 : 1, receipt)] }, Json);
+        var fixture = new ReviewFixture(3, 0, async (request, ct) =>
         {
             var messages = request.GetProperty("messages");
             var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
@@ -90,7 +169,17 @@ public sealed partial class TechnicalReviewHarnessTests
                 answer = new { summary = "Review the two recorded issues against the clean checkout.",
                     blockingFindings = page.GetProperty("file").GetString()!.Contains(path) ? issues : [],
                     observations = Array.Empty<string>(), questions = Array.Empty<string>() };
-            else if (model is not null) return await model.ReplyAsync(request, ct);
+            else if (prompt.TryGetProperty("advisories", out var supplied) && malformed?.Invoke(messages) == true)
+            {
+                // Minimized final advisory reply. Two missing judgments in an otherwise full-length array.
+                var rows = supplied.EnumerateArray().Select((_, i) => i is 2 or 3 ? null : new {
+                    confirmedDefect = i == 0, withinScope = i == 0, separatelyAssigned = false,
+                    unresolvedContradiction = false, reason = "Check against the supplied source." }).ToArray();
+                Assert.Equal(7, rows.Length);
+                answer = new { reviews = rows };
+            }
+            else if (model is not null && (malformed is null || prompt.TryGetProperty("advisories", out _)))
+                return await model.ReplyAsync(request, ct);
             else if (prompt.TryGetProperty("advisories", out var notes))
                 answer = new { reviews = notes.EnumerateArray().Select((_, i) => new { confirmedDefect = i == 0 && action is "repair" or "owner",
                     withinScope = i == 0 && action != "owner", unresolvedContradiction = i == 0 && action == "verify",
@@ -101,13 +190,15 @@ public sealed partial class TechnicalReviewHarnessTests
                 if (!messages.EnumerateArray().Any(m => m.GetProperty("role").GetString() == "tool"))
                     return JsonSerializer.SerializeToElement(new { role = "assistant", finishReason = "tool_calls",
                         contents = new[] { new { kind = "function_call", callId = "measurement-source", name = "read_candidate_evidence",
-                            arguments = new { path = "src/main.ts", literal = "gl.readPixels", startLine = 1 } } } });
+                            arguments = new { path = "index.html", literal = "gl.readPixels", startLine = 1 } } } });
                 return JsonSerializer.SerializeToElement(new { text = "Evidence inspected." });
             }
             else
             {
                 Assert.Contains("Uint8Array", prompt.GetProperty("selectedSourceEvidence").GetRawText());
-                answer = new { summary = "Scoped independent review", advisories = action == "optional" ? Array.Empty<string>() : new[] { "combo 0, domCombo 10. Possibly fixed on next render." }, additionalFindings = Array.Empty<object>(),
+                answer = new { summary = "Scoped independent review", advisories = malformed is not null ? new[] { "An external preview might occupy a port.", "A stale cache might exist.",
+                    "The isolated run could lack permissions.", "The rendered frame might be stale.", "A second browser could share the guest." }
+                    : action == "optional" ? Array.Empty<string>() : new[] { "combo 0, domCombo 10. Possibly fixed on next render." }, additionalFindings = Array.Empty<object>(),
                     resolutions = issues.Select(i => new { disposition = "advisory",
                         reason = "The required clean environment has no evidence of this precondition.", evidenceOffsets = new[] { 0 } }),
                     criteria = new[] { new { satisfied = state == "pass", evidence = state == "unknown" ? "Browser result unavailable." : receipt, evidenceOffsets = new[] { 0 } } },
@@ -116,5 +207,7 @@ public sealed partial class TechnicalReviewHarnessTests
             }
             return JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(answer, Json) });
         }, candidate);
+        fixture.RegisterPublishedHistory();
+        return fixture;
     }
 }
