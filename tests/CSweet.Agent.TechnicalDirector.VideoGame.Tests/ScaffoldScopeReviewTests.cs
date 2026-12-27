@@ -103,8 +103,41 @@ public sealed partial class TechnicalReviewHarnessTests
         Assert.Contains(result.Diagnostics, s => s.Contains("WebGL2", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory, Trait("Category", "AgentHarness")]
+    [InlineData(9)]
+    [InlineData(6)]
+    public async Task Advisory_correction_names_requested_and_received_counts(int received)
+    {
+        var calls = 0;
+        string? correction = null;
+        var fixture = ScopedReview("pass", null, "repair", messages =>
+        {
+            if (++calls == 1) return true;
+            correction = messages.EnumerateArray().Last().GetProperty("text").GetString();
+            return false;
+        }, received);
+        var result = await fixture.RunAsync();
+        Assert.Equal("rejected", result.OutcomeCode);
+        Assert.Contains("$.reviews", correction);
+        Assert.Contains("expected 7", correction);
+        Assert.Contains($"received {received}", correction);
+        Assert.True((await fixture.RunAsync()).Output.GetProperty("reusedVerdict").GetBoolean());
+        Assert.Equal(2, calls);
+    }
+
+    [LocalReviewFact, Trait("Category", "LocalInference"), Trait("Category", "AgentHarness")]
+    public async Task Live_review_corrects_excess_judgments_without_dropping_a_defect()
+    {
+        using var model = new LocalReviewModel();
+        var calls = 0;
+        var result = await ScopedReview("fail", model, malformed: _ => ++calls == 1, received: 9).RunAsync();
+        Assert.InRange(calls, 2, 4);
+        Assert.Equal("rejected", result.OutcomeCode);
+        Assert.Contains(result.Diagnostics, s => s.Contains("WebGL2", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static ReviewFixture ScopedReview(string state, LocalReviewModel? model, string action = "optional",
-        Func<JsonElement, bool>? malformed = null)
+        Func<JsonElement, bool>? malformed = null, int? received = null)
     {
         var recorded = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "neon-scaffold-r2-rejection.json")));
@@ -171,11 +204,12 @@ public sealed partial class TechnicalReviewHarnessTests
                     observations = Array.Empty<string>(), questions = Array.Empty<string>() };
             else if (prompt.TryGetProperty("advisories", out var supplied) && malformed?.Invoke(messages) == true)
             {
-                // Minimized final advisory reply. Two missing judgments in an otherwise full-length array.
-                var rows = supplied.EnumerateArray().Select((_, i) => i is 2 or 3 ? null : new {
+                // Minimized incident replies. Two missing judgments, or a complete but misaligned list.
+                Assert.Equal(7, supplied.GetArrayLength());
+                var rows = Enumerable.Range(0, received ?? supplied.GetArrayLength()).Select(i =>
+                    received == null && i is 2 or 3 ? null : new {
                     confirmedDefect = i == 0, withinScope = i == 0, separatelyAssigned = false,
                     unresolvedContradiction = false, reason = "Check against the supplied source." }).ToArray();
-                Assert.Equal(7, rows.Length);
                 answer = new { reviews = rows };
             }
             else if (model is not null && (malformed is null || prompt.TryGetProperty("advisories", out _)))

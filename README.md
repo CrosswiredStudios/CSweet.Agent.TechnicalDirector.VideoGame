@@ -1,6 +1,6 @@
-# Technical Director 6.28.2
+# Technical Director 6.28.3
 
-[Version 6.28.2](releases/6.28.2.md) · Request missing judgments within the current review and preserve the evidence for each decision.
+[Version 6.28.3](releases/6.28.3.md) · Align judgments with the supplied advisories and identify incomplete entries during review.
 
 [Version 6.28.0](releases/6.28.0.md) · Victor plans a runnable foundation, identifies likely edits and separates feature work that can proceed independently.
 
@@ -125,7 +125,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.28.2`
+- Version: `6.28.3`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -180,7 +180,7 @@ Keep `csweet-plugin.json` at the repository root. Import a reviewed GitHub commi
 clone this repository as an immediate child of C-Sweet's configured local agent catalog. Review
 the exact manifest, grants, activation mode, and source before approving installation.
 
-Built with `CSweet.Agent.SDK` 5.72.1, `CSweet.WorkManagement.Contracts` 5.31.0, and the bundled video-game extension source.
+Built with `CSweet.Agent.SDK` 5.72.2, `CSweet.WorkManagement.Contracts` 5.31.0, and the bundled video-game extension source.
 
 
 ## Extension ownership and isolated builds
