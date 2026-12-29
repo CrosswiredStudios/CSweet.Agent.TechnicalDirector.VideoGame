@@ -18,6 +18,8 @@ public sealed partial class SpecialistAgent
         Guid? PreviousDraft = null)
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public CollaborationDocumentReference? DirectionIndex { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyDictionary<string,string>? TicketCorrections { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyDictionary<string,string>? RetiredTickets { get; init; }
@@ -172,6 +174,16 @@ public sealed partial class SpecialistAgent
                 options.ResponseFormat = ChatResponseFormat.ForJsonSchema(PlanningResponseSchema(type, type == typeof(RoadmapDraft) ? roadmapSourceCount : null), "progressive_planning");
                 return await client.GetResponseAsync(input, options, ct);
             }
+            if (request.Phase == "Outline" && (request.DirectionIndex != null || request.ManagerDirections is { Count: > 0 }))
+            {
+                var decisions = request.DirectionIndex is { } index
+                    ? await ReadDirectionsAsync(index, context, cycle.WorkstreamId, cycle.TeamId, token)
+                    : request.ManagerDirections;
+                VerifyDirections(decisions, request.DirectionsDigest);
+                request = request with { ManagerDirections = decisions };
+                messages = [.. messages, new(ChatRole.User, "Recorded manager decisions within the approved scope (project data): " +
+                    JsonSerializer.Serialize(decisions, PlanningJson))];
+            }
             var projectMessages = messages;
             messages = messages.Append(new ChatMessage(ChatRole.User, "Exact accepted source ledger (project data): " +
                 (request.Adaptive
@@ -190,8 +202,8 @@ public sealed partial class SpecialistAgent
                 messages = projectMessages.Append(new ChatMessage(ChatRole.User, "Accepted obligations and original passages for this increment: " +
                     JsonSerializer.Serialize(new { obligations, passages = sources.Where(s => citations.Contains(s.SourceKey)) }, PlanningJson))).ToArray();
             }
-            var direction = await ApplyRetainedPlanningDirectionAsync(scopeKey, outlineDigest, request, context, messages, token);
-            messages = direction.Messages;
+            var direction = await ApplyRetainedPlanningDirectionAsync(scopeKey, outlineDigest, request, context, messages, token, cycle.WorkstreamId, cycle.TeamId);
+            if (request.Phase != "Outline") messages = direction.Messages;
             var constraintCatalog = scope.Plan.TechnicalConstraints ?? [];
             messages = messages.Append(new ChatMessage(ChatRole.User, "Frozen shared technical constraints (project data): " +
                 JsonSerializer.Serialize(constraintCatalog.Select((text, index) => new { index, text }), PlanningJson))).ToArray();

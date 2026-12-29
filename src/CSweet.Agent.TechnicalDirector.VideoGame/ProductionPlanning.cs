@@ -214,6 +214,17 @@ public sealed partial class SpecialistAgent
         if (progressivePlanning)
         {
             var scope = progressive.Deserialize<ProgressivePlanningRequest>(PlanningJson)!;
+            if (scope.DirectionIndex is not null)
+                return AgentCoordinationTurnResult.Blocked("Use the explicitly shared document index for planning.");
+            if (artifact.Payload.TryGetProperty(DocumentCollection.Field, out var index))
+            {
+                if (scope.Phase is not ("Direction" or "Outline") || scope.ManagerDirections is not null ||
+                    sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
+                    board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId)
+                    return AgentCoordinationTurnResult.Blocked("Planning decisions require the current board manager and one source.");
+                scope = scope with { DirectionIndex = index.Deserialize<CollaborationDocumentReference>(PlanningJson)
+                    ?? throw new InvalidOperationException("Missing decision index.") };
+            }
             if (scope.Provisional && (!scope.Adaptive || scope.Phase != "Story" ||
                 sourceTurn?.SpeakerOrganizationUserId != request.Counterpart.OrganizationUserId ||
                 board.Board.ManagerOrganizationUserId != request.Counterpart.OrganizationUserId))

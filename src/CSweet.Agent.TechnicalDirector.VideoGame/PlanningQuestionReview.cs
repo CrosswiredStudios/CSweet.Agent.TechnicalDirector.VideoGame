@@ -15,27 +15,46 @@ public sealed partial class SpecialistAgent
     private sealed record PlanningFollowUp(string Question, string Check, IReadOnlyList<string> ScopeKeys,
         IReadOnlyList<string> Evidence, string? EvidenceOwner);
 
-    private sealed record PlanningDirectionOverlay(string OutlineDigest, IReadOnlyList<string> Directions);
+    private sealed record PlanningDirectionOverlay(string OutlineDigest, IReadOnlyList<string> Directions, CollaborationDocumentReference? Index = null);
+
+    private static async Task<IReadOnlyList<string>> ReadDirectionsAsync(CollaborationDocumentReference index,
+        AgentRuntimeContext context, Guid? project, Guid? team, CancellationToken token)
+    {
+        var catalog = await context.Platform.Artifacts.ReadIndexAsync(index, project, team, token);
+        var loaded = new List<string>();
+        foreach (var section in catalog.Sections)
+            loaded.Add(await context.Platform.Artifacts.ReadSectionAsync(section, project, team, token));
+        return loaded;
+    }
+
+    private static void VerifyDirections([System.Diagnostics.CodeAnalysis.NotNull] IReadOnlyList<string>? directions, string? digest)
+    {
+        if (directions is not { Count: > 0 } || directions.Any(string.IsNullOrWhiteSpace) ||
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                JsonSerializer.Serialize(directions)))) != digest)
+            throw new InvalidOperationException("Planning direction must match its authenticated content digest.");
+    }
 
     private async Task<(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Directions)> ApplyRetainedPlanningDirectionAsync(string scopeKey, string outlineDigest,
-        ProgressivePlanningRequest request, AgentRuntimeContext context, IReadOnlyList<ChatMessage> messages, CancellationToken token)
+        ProgressivePlanningRequest request, AgentRuntimeContext context, IReadOnlyList<ChatMessage> messages, CancellationToken token, Guid? project = null, Guid? team = null)
     {
         var digest = request.ReviewDirectionsDigest ?? request.DirectionsDigest;
         var key = "planning-directions:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(scopeKey + ":" + digest)));
         var retained = await ReadProgressiveStateAsync<PlanningDirectionOverlay>(context, key, token);
         var overlay = retained?.Payload;
-        if (request.Phase == "Direction" || request.Phase == "Outline" && request.ManagerDirections is { Count: > 0 })
+        var index = request.DirectionIndex ?? overlay?.Index;
+        var directions = request.ManagerDirections ?? overlay?.Directions;
+        if (index != null && request.ManagerDirections == null)
+            directions = await ReadDirectionsAsync(index, context, project, team, token);
+        if (request.Phase == "Direction" || directions is { Count: > 0 })
         {
-            if (request.ManagerDirections is not { Count: > 0 and <= 100 } || request.ManagerDirections.Any(string.IsNullOrWhiteSpace) ||
-                Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-                    JsonSerializer.Serialize(request.ManagerDirections)))) != digest)
-                throw new InvalidOperationException("Planning direction must match its authenticated content digest.");
-            var proposed = new PlanningDirectionOverlay(outlineDigest, request.ManagerDirections);
-            if (overlay is null) await SaveProgressiveStateAsync(key, proposed, context, token);
-            else if (overlay.OutlineDigest != proposed.OutlineDigest || !overlay.Directions.SequenceEqual(proposed.Directions))
+            VerifyDirections(directions, digest);
+            if (overlay == null)
+                await SaveProgressiveStateAsync(key, new PlanningDirectionOverlay(outlineDigest, index == null ? directions : [], index), context, token);
+            else if (overlay.OutlineDigest != outlineDigest || overlay.Index == null && !overlay.Directions.SequenceEqual(directions))
                 throw new InvalidOperationException("Retained planning direction has different scope or content.");
-            overlay = proposed;
+            overlay = new(outlineDigest, directions);
         }
         if (overlay is null)
         {

@@ -134,7 +134,7 @@ public sealed partial class ProgressivePlanningTests
             Assert.EndsWith(new string('x', 601), check.GetProperty("check").GetString());
             var follow = (Task<(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Directions)>)typeof(SpecialistAgent).GetMethod("ApplyRetainedPlanningDirectionAsync",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(new SpecialistAgent(),
-                [key, digest, request with { Phase = "Story", ManagerDirections = null }, runtime.CreateContext(), Array.Empty<ChatMessage>(), CancellationToken.None])!;
+                [key, digest, request with { Phase = "Story", ManagerDirections = null }, runtime.CreateContext(), Array.Empty<ChatMessage>(), CancellationToken.None, null, null])!;
             Assert.Contains(managerDirections[0], string.Join("\n", (await follow).Messages.Select(x => x.Text)));
 
         }

@@ -1,6 +1,6 @@
-# Technical Director 6.28.3
+# Technical Director 6.28.4
 
-[Version 6.28.3](releases/6.28.3.md) · Align judgments with the supplied advisories and identify incomplete entries during review.
+[Version 6.28.4](releases/6.28.4.md) Read shared planning directions from exact project document revisions. Keep the reviewed index and verify the full decision digest before using it. Derive repeated planning criteria from the proposed executable work.
 
 [Version 6.28.0](releases/6.28.0.md) · Victor plans a runnable foundation, identifies likely edits and separates feature work that can proceed independently.
 
@@ -125,7 +125,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.28.3`
+- Version: `6.28.4`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open

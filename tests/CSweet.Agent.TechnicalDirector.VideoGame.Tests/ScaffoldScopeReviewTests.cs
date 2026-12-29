@@ -41,16 +41,17 @@ public sealed partial class TechnicalReviewHarnessTests
 
     [Theory]
     [InlineData("verify", "blocked")]
-    [InlineData("owner", "blocked")]
+    [InlineData("owner", "approved")]
     [InlineData("repair", "rejected")]
-    public async Task Contradictory_advisories_cannot_authorize_integration(string action, string code)
+    public async Task In_scope_contradictions_stop_integration_and_unrelated_findings_are_returned_separately(string action, string code)
     {
         var fixture = ScopedReview("pass", null, action);
         var result = await fixture.RunAsync();
         Assert.Equal(code, result.OutcomeCode);
-        Assert.False(result.Output.GetProperty("approved").GetBoolean());
+        Assert.Equal(action == "owner", result.Output.GetProperty("approved").GetBoolean());
+        if (action == "owner") Assert.Single(result.Output.GetProperty("separateFindings").EnumerateArray());
         Assert.Equal(action == "verify", result.Output.GetProperty("verificationRequest").ValueKind == JsonValueKind.Object);
-        Assert.Equal(action == "owner", result.Diagnostics.Contains("decision-required:v1"));
+        Assert.DoesNotContain("decision-required:v1", result.Diagnostics);
         var replay = await fixture.RunAsync();
         Assert.True(replay.Output.GetProperty("reusedVerdict").GetBoolean());
         Assert.Equal(code, replay.OutcomeCode);
