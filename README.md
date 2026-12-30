@@ -1,4 +1,6 @@
-# Technical Director 6.29.0
+# Technical Director 6.30.0
+
+[Version 6.30.0](releases/6.30.0.md) uses SDK 5.80.0 for shared ticket discussions and recovery within existing permissions.
 
 [Version 6.29.0](releases/6.29.0.md) Reconcile returned findings with SDK 5.79.0. Identify the work and evidence each increment owns.
 
