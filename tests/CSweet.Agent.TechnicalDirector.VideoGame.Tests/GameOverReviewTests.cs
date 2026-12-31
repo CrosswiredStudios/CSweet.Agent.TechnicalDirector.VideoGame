@@ -1,10 +1,36 @@
 using System.Text.Json;
+using CSweet.Agent.SDK;
 using CSweet.WorkManagement.Contracts;
 
 namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed partial class TechnicalReviewHarnessTests
 {
+    [Theory, Trait("Category", "AgentHarness")]
+    [InlineData("generated", false)]
+    [InlineData("removed", false)]
+    [InlineData("context", false)]
+    [InlineData("opposite-side", true)]
+    [InlineData("closed", true)]
+    [InlineData("invalid", true)]
+    public async Task Game_over_table_before_raw_capture_preserves_questions_and_source_review(string variant, bool history)
+    {
+        var fixture = new ReviewFixture(2, 0) { Change = "game-over", Table = variant };
+        fixture.PublishGameOver();
+        fixture.RegisterPublishedHistory();
+        var result = await fixture.RunAsync();
+        Assert.Equal("rejected", result.OutcomeCode);
+        Assert.Contains(result.Diagnostics, m => m.Contains("suspended"));
+        Assert.True(fixture.SawObservation);
+        Assert.True(fixture.SawQuestion);
+        Assert.Equal(1, fixture.Decisions);
+        Assert.True(fixture.TablePages.Count >= 2);
+        Assert.All(fixture.TablePages, offered => Assert.Equal(history, offered));
+        Assert.Empty(fixture.HistoryReads);
+        Assert.True((await fixture.RunAsync()).Output.GetProperty("reusedVerdict").GetBoolean());
+        Assert.Equal(0, fixture.FileCalls + fixture.Decisions);
+    }
+
     [Theory, Trait("Category", "AgentHarness")]
     [InlineData(false)]
     [InlineData(true)]
@@ -74,6 +100,9 @@ public sealed partial class TechnicalReviewHarnessTests
     private sealed partial class ReviewFixture
     {
         public bool Malformed, SawObservation, Powerups;
+        public string? Table;
+        public bool SawQuestion;
+        public List<bool> TablePages { get; } = [];
         public HashSet<int> MeasurementOffsets { get; } = [];
         private string ObservationFile => Powerups ? "docs/observation-powerups.md" : "docs/observation-game-over.md";
         public int FinalSections;
@@ -88,7 +117,21 @@ public sealed partial class TechnicalReviewHarnessTests
                     scenarios = new[] { new { id = "powerups", passed = true, data = new string('~', 246000) } } };
                 patch += "+" + JsonSerializer.Serialize(capture, Json) + "\n";
             }
-            else patch += "+The scenario scores 40 points. Recorded finalScore 90, highScore 90.\n";
+            else
+            {
+                patch += "+The scenario scores 40 points. Recorded finalScore 90, highScore 90.\n";
+                if (Table is not null)
+                {
+                    var marker = Table switch { "context" => ' ', "removed" or "opposite-side" => '-', _ => '+' };
+                    var side = Table == "removed" ? '-' : '+';
+                    patch += $"{marker}{BrowserScenarios.RecordBegin}\n";
+                    if (Table == "closed") patch += $"+{BrowserScenarios.RecordEnd}\n";
+                    for (var i = 0; i < 3; i++) patch += $"{side}| score | 90 | {new string('~', 22000)} |\n";
+                    var capture = new { contract = 1, build = new string('d', 64), scenarios = new[] { new { id = "game-over", passed = true } } };
+                    patch += side + (Table == "invalid" ? "{}" : JsonSerializer.Serialize(capture, Json)) + "\n";
+                    patch += $"{side}{BrowserScenarios.RecordEnd}\n";
+                }
+            }
             Source = Hash(patch)[..40];
         }
 
@@ -102,12 +145,27 @@ public sealed partial class TechnicalReviewHarnessTests
             {
                 if (prompt.TryGetProperty("reference", out _)) Assert.True(history);
                 SawObservation = prompt.GetRawText().Contains("HUD score 90");
+                SawQuestion = prompt.GetRawText().Contains("brick subtotal");
                 return null;
             }
             if (!page.GetProperty("file").GetString()!.EndsWith(ObservationFile))
             {
                 Assert.True(history);
                 return null;
+            }
+            if (Table is not null)
+            {
+                var text = page.GetProperty("text").GetString()!;
+                if (text.Contains("| score |") && !text.Contains("{\"contract\":"))
+                {
+                    TablePages.Add(history);
+                    if (page.GetProperty("offset").GetInt32() > 0)
+                    {
+                        if (history) Assert.False(prompt.TryGetProperty("documentClaims", out _));
+                        else Assert.Contains("40 points", prompt.GetProperty("documentClaims").GetString());
+                    }
+                }
+                if (page.GetProperty("offset").GetInt32() > 0) return null;
             }
             if (Powerups)
             {
@@ -121,7 +179,7 @@ public sealed partial class TechnicalReviewHarnessTests
             const string progress = "Fixing the schema error — re-inspecting the observation file and returning one complete JSON object.";
             var tools = messages.Count(m => m.GetProperty("role").GetString() == "tool");
             var correction = messages.Length == 4 && messages[3].GetProperty("role").GetString() == "user";
-            if (!Powerups && !correction && tools < 2)
+            if (Table is null && !Powerups && !correction && tools < 2)
                 return JsonSerializer.SerializeToElement(new { role = "assistant", finishReason = "tool_calls",
                     contents = new object[] {
                         new { kind = "text", text = tools == 0 ? progress : "" },
