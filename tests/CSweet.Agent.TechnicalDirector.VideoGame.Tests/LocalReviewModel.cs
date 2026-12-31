@@ -34,7 +34,7 @@ public sealed class FindingReplayFactAttribute : TicketReplayFactAttribute
 
 // Test-only adapter. The real agent emits the messages and structured response schema. Only the
 // opt-in fixtures use this path. All durable work and Git capabilities stay in memory.
-internal sealed class LocalReviewModel : IDisposable
+internal sealed class LocalReviewModel(bool usePlatformSchema = false) : IDisposable
 {
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(15) };
     public int Calls { get; private set; }
@@ -47,8 +47,14 @@ internal sealed class LocalReviewModel : IDisposable
     {
         var endpoint = Environment.GetEnvironmentVariable("CSWEET_REVIEW_MODEL_URL")!.TrimEnd('/') + "/chat/completions";
         var messages = new List<object>();
+        var instructions = new List<string>();
         foreach (var message in request.GetProperty("messages").EnumerateArray())
         {
+            if (usePlatformSchema && message.GetProperty("role").GetString() == "system")
+            {
+                instructions.Add(message.GetProperty("text").GetString()!);
+                continue;
+            }
             var calls = new List<object>();
             var results = new List<object>();
             foreach (var part in message.GetProperty("contents").EnumerateArray())
@@ -71,13 +77,18 @@ internal sealed class LocalReviewModel : IDisposable
                 messages.Add(new { role = message.GetProperty("role"), content = message.GetProperty("text") });
             messages.AddRange(results);
         }
+        // Match PlatformLlmCapabilityHandler on tool-enabled reviews. The schema guides the
+        // final reply without forcing intermediate Git tool calls through the verdict schema.
+        if (usePlatformSchema && request.TryGetProperty("responseSchema", out var contract) && contract.ValueKind == JsonValueKind.Object)
+            instructions.Add($"For the final answer, return only JSON that conforms to this schema:\n{contract.GetRawText()}");
+        if (instructions.Count > 0) messages.Insert(0, new { role = "system", content = string.Join("\n\n", instructions) });
         var body = JsonSerializer.SerializeToNode(new { model = Environment.GetEnvironmentVariable("CSWEET_REVIEW_MODEL"), messages, temperature = 0,
-            max_tokens = Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE") is null ? 4096 : 32768 })!.AsObject();
+            max_tokens = usePlatformSchema ? 32000 : Environment.GetEnvironmentVariable("CSWEET_REVIEW_FIXTURE") is null ? 4096 : 32768 })!.AsObject();
         if (request.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array && tools.GetArrayLength() > 0)
             body["tools"] = JsonSerializer.SerializeToNode(tools.EnumerateArray().Select(tool => new { type = "function",
                 function = new { name = tool.GetProperty("name"), description = tool.GetProperty("description"),
                     parameters = tool.GetProperty("jsonSchema") } }));
-        if (request.TryGetProperty("responseSchema", out var schema) && schema.ValueKind == JsonValueKind.Object)
+        if (!usePlatformSchema && request.TryGetProperty("responseSchema", out var schema) && schema.ValueKind == JsonValueKind.Object)
             body["response_format"] = JsonSerializer.SerializeToNode(new { type = "json_schema", json_schema = new { name = "technical_review", schema } });
         if (request.TryGetProperty("reasoningEffort", out var effort) &&
             effort.Deserialize<Microsoft.Extensions.AI.ReasoningEffort?>() is { } level)

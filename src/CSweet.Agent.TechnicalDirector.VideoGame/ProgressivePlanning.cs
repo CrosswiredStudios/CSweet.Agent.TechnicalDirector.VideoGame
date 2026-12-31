@@ -196,7 +196,7 @@ public sealed partial class SpecialistAgent
             messages = messages.Append(new ChatMessage(ChatRole.User, "Frozen shared technical constraints (project data): " +
                 JsonSerializer.Serialize(constraintCatalog.Select((text, index) => new { index, text }), PlanningJson))).ToArray();
             var assessment = await ReviewPlanningQuestionsAsync(scope, scopeKey, outlineDigest, request, context,
-                Generate, projectMessages, sources, direction.Directions, token);
+                Generate, sources, direction.Directions, token);
             if (assessment.Conflicts.Count > 0)
                 return AgentCoordinationTurnResult.Blocked("Current planning conflict requires resolution: " + string.Join("\n", assessment.Conflicts));
             bool? deliversRunnableBuild = null;
@@ -296,8 +296,8 @@ public sealed partial class SpecialistAgent
                     var requirements = reviewed == null && (setup != null || deliversRunnableBuild == true)
                         ? await ReadProjectRequirementsAsync(cycle.WorkstreamId, story.AcceptanceCriteria.Concat(
                             leaves.SelectMany(item => item.AcceptanceCriteria)), context, token) : [];
-                    var checks = assessment.FollowUps.Where(f => f.ScopeKeys.Contains(story.ProposalKey) ||
-                        story.ParentProposalKey is { } parent && f.ScopeKeys.Contains(parent)).Select(f => f.Check)
+                    var checks = assessment.FollowUps.Where(f => f.EvidenceKey is { } key &&
+                        (key == story.ProposalKey || key == story.ParentProposalKey)).Select(f => f.Check)
                         .Concat(requirements)
                         .Distinct().Where(check => !leaves.Any(leaf => leaf.AcceptanceCriteria.Contains(check))).ToArray();
                     IReadOnlyList<ChatMessage> taskMessages = checks.Length == 0 ? messages : [.. messages,

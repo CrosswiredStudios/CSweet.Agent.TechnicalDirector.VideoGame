@@ -421,7 +421,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
         Assert.Equal(1, fixture.Decisions);
     }
 
-    private sealed class ReviewFixture
+    private sealed partial class ReviewFixture
     {
         private readonly AgentTestRuntime runtime = new();
         private WorkExecutionAssignment assignment;
@@ -485,6 +485,8 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 PromptCharacters += size;
                 Peak = Math.Max(Peak, size);
                 var prompt = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("text").GetString()!);
+                if (prompt.TryGetProperty("reviewChanges", out var changes) && changes.ValueKind == JsonValueKind.Object)
+                    FocusSeen.Add(changes.Clone());
                 if (prompt.TryGetProperty("reference", out _) && !prompt.TryGetProperty("page", out _) && FailedCalls < DecisionFailures)
                 {
                     FailedCalls++;
@@ -500,8 +502,10 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 if (prompt.TryGetProperty("page", out var page))
                 {
                     FileCalls++;
-                    if (Change == "shared-capture-finding")
+                    if (Change is "shared-capture-finding" or "repeated-observation")
                     {
+                        if (prompt.TryGetProperty("captureEvidence", out _) && r.TryGetProperty("tools", out var offered))
+                            Assert.DoesNotContain("git_show", offered.GetRawText());
                         var sectionText = page.GetProperty("text").GetString()!;
                         CapturePayloadSeen += sectionText.Count(c => c == '~');
                         if (sectionText.Contains("independent-document-assertion"))
@@ -518,6 +522,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                 }
                 else if (!prompt.TryGetProperty("candidateSourceIndex", out _)) Decisions++;
                 if (inference is not null) return await inference(r, ct);
+                if (Change == "game-over" && GameOverTurn(prompt, messages, r) is { } turn) return turn;
                 if (Change == "shared-capture-finding" && prompt.TryGetProperty("candidateSourceIndex", out _))
                 {
                     if (!messages.Any(m => m.GetProperty("role").GetString() == "tool"))
@@ -656,10 +661,10 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
             if (prompt.TryGetProperty("page", out var page))
             {
                 var text = page.GetProperty("text").GetString()!;
-                if (Change == "shared-capture-finding" && prompt.TryGetProperty("captureEvidence", out var capture) &&
+                if (Change is "shared-capture-finding" or "repeated-observation" && prompt.TryGetProperty("captureEvidence", out var capture) &&
                     capture.ValueKind == JsonValueKind.Object && text.Contains("\"passed\":false"))
                     return new { summary = "The recorded scenario failed.", observations = Array.Empty<string>(),
-                        questions = Array.Empty<string>(), blockingFindings = new[] { new { path = "docs/scenario-records/4.md",
+                        questions = Array.Empty<string>(), blockingFindings = new[] { new { path = Change == "repeated-observation" ? "docs/observation-life-loss.md" : "docs/scenario-records/4.md",
                             problem = "Chromium reported a failing scenario", evidence = "passed is false", correction = "Fix the failing scenario." } } };
                 if (Change == "consumer-finding" && text.Contains("export function onReady"))
                 {

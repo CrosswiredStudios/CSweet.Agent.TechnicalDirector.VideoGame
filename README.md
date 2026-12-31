@@ -1,4 +1,6 @@
-# Technical Director 6.26.0
+# Technical Director 6.27.5
+
+[Version 6.27.5](releases/6.27.5.md) separates related planning questions from the work selected to produce evidence.
 
 [Version 6.26.0](releases/6.26.0.md) · Victor requests board access to `work.flow-metrics.read.v1` for delivery, revision and cost evidence. He weighs technical risk before writing provisional tickets and can return a reason to wait. Ordinary planning continues if the optional observations are unavailable. Review the new read permission in Installed Agents.
 
@@ -123,7 +125,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.26.0`
+- Version: `6.27.5`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
@@ -178,7 +180,7 @@ Keep `csweet-plugin.json` at the repository root. Import a reviewed GitHub commi
 clone this repository as an immediate child of C-Sweet's configured local agent catalog. Review
 the exact manifest, grants, activation mode, and source before approving installation.
 
-Built with `CSweet.Agent.SDK` 5.68.0, `CSweet.WorkManagement.Contracts` 5.28.0, and the bundled video-game extension source.
+Built with `CSweet.Agent.SDK` 5.72.3, `CSweet.WorkManagement.Contracts` 5.31.0, and the bundled video-game extension source.
 
 
 ## Extension ownership and isolated builds
@@ -413,3 +415,19 @@ permits decisions. Missing model configuration returns a pending decision to the
 ## Independent review
 
 The `review-evidence-v1` specialization advertises support through the existing `work.execution.run` callback. Reassesses a pre-integration candidate with current source context, prior findings and independent measurements. Fresh evidence invalidates the cached verdict. It requires no additional grants.
+
+## Git history in [version 6.27.0](releases/6.27.0.md)
+
+Use `git_blame` to trace assigned lines to their last edit and `git_show` to inspect the commit message, first-parent patch and accessible tickets. Both tools use the read-only `git.history.read.v1` capability in Agent SDK 5.69.0. History provides context only. It grants no approval or write access.
+
+## Technical review in [version 6.27.1](releases/6.27.1.md)
+
+Victor reviews identical browser observations once per candidate across Markdown paths. He still checks each document's claims. On a revision, he considers the platform's comparison with the previous review when selecting source and checking earlier findings. A missing or stale comparison leaves the ordinary review intact. The current evidence and all acceptance criteria still determine the decision.
+
+## Review recovery in [version 6.27.2](releases/6.27.2.md)
+
+Victor assesses sections containing browser measurements from the supplied record and carries questions into the final review. Code inspection and the final reviewer retain Git access. The SDK validates the final answer separately from Git tool narration and shares successful reads of the same query within one authorized review. If the final answer remains invalid after corrections, Victor reports `reviewProcessingFailure` as `invalid-review-response` so Headquarters can schedule a bounded retry. Only accepted sections are reusable and every verdict still requires current source, target and assignment checks.
+
+## Generated measurement tables in [version 6.27.3](releases/6.27.3.md)
+
+The table before a browser capture can span several sections. The reviewer checks those sections directly against the supplied evidence when a matching capture follows on the same diff side. Later table sections receive up to 4,096 characters preceding the generated block from that document for comparison. Shared capture judgments exclude this document-specific context.

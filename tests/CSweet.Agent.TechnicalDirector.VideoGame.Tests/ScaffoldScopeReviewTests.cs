@@ -6,16 +6,20 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed partial class TechnicalReviewHarnessTests
 {
-    [Theory]
+    [Theory, Trait("Category", "AgentHarness")]
     [InlineData("pass", "approved")]
     [InlineData("fail", "rejected")]
     [InlineData("unknown", "blocked")]
-    public async Task Scaffold_review_routes_hardening_failure_and_missing_evidence(string state, string expected)
+    [InlineData("pass", "approved", true)]
+    [InlineData("fail", "rejected", true)]
+    [InlineData("unknown", "blocked", true)]
+    public async Task Scaffold_review_routes_hardening_failure_and_missing_evidence(string state, string expected, bool separate = false)
     {
-        var fixture = ScopedReview(state, null);
+        var fixture = ScopedReview(state, null, separate);
         var result = await fixture.RunAsync();
-        Assert.Equal(expected, result.OutcomeCode);
-        Assert.Equal(2, result.Output.GetProperty("advisories").GetArrayLength());
+        Assert.True(expected == result.OutcomeCode, $"{result.OutcomeCode} {result.Summary} {string.Join(" ", result.Diagnostics)}");
+        Assert.Equal(separate ? 1 : 2, result.Output.GetProperty("advisories").GetArrayLength());
+        if (separate) Assert.Single(result.Output.GetProperty("separateFindings").EnumerateArray());
         Assert.Empty(result.Output.GetProperty("openFindingIds").EnumerateArray());
         Assert.Equal(state == "unknown", result.Output.GetProperty("verificationRequest").ValueKind == JsonValueKind.Object);
         if (state == "pass") Assert.Empty(result.Diagnostics);
@@ -24,6 +28,7 @@ public sealed partial class TechnicalReviewHarnessTests
         Assert.True(replay.Output.GetProperty("reusedVerdict").GetBoolean());
         Assert.Equal(result.OutcomeCode, replay.OutcomeCode);
         Assert.Equal(result.Output.GetProperty("advisories").GetRawText(), replay.Output.GetProperty("advisories").GetRawText());
+        if (separate) Assert.Equal(result.Output.GetProperty("separateFindings").GetRawText(), replay.Output.GetProperty("separateFindings").GetRawText());
     }
 
     [LocalReviewFact, Trait("Category", "LocalInference")]
@@ -39,7 +44,7 @@ public sealed partial class TechnicalReviewHarnessTests
         }
     }
 
-    private static ReviewFixture ScopedReview(string state, LocalReviewModel? model)
+    private static ReviewFixture ScopedReview(string state, LocalReviewModel? model, bool separate = false)
     {
         var recorded = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "neon-scaffold-r2-rejection.json")));
@@ -73,6 +78,11 @@ public sealed partial class TechnicalReviewHarnessTests
                     blockingFindings = page.GetProperty("file").GetString()!.Contains(path) ? issues : [],
                     observations = Array.Empty<string>(), questions = Array.Empty<string>() };
             else if (model is not null) return await model.ReplyAsync(request, ct);
+            else if (prompt.TryGetProperty("advisories", out var advisories))
+                answer = new { reviews = advisories.EnumerateArray().Select((_, i) => new {
+                    confirmedDefect = false, withinScope = false, unresolvedContradiction = separate && i == 0,
+                    reason = separate && i == 0 ? "The existing checkout reports conflicting results outside the clean guest requirement."
+                        : "The speculative precondition is absent in a clean checkout." }) };
             else if (prompt.TryGetProperty("candidateSourceIndex", out _))
             {
                 if (!messages.EnumerateArray().Any(m => m.GetProperty("role").GetString() == "tool"))

@@ -24,6 +24,7 @@ public sealed class ManifestTests
         Assert.Equal("OnDemand", manifest.Runtime.DefaultActivationMode);
         var agent = new SpecialistAgent();
 
+        Assert.Contains(manifest.Requires, x => x.Name == GitWorkspaceCapabilities.History && x.Scope == "work-item");
         Assert.Contains(manifest.Requires, x => x.Name == GitMergeCapabilities.Review && x.Scope == "work-item");
         Assert.DoesNotContain(manifest.Requires, x => x.Name == GitMergeCapabilities.Authorize);
         Assert.DoesNotContain(manifest.Requires, x => x.Name == GitWorkspaceCapabilities.Publish);

@@ -6,7 +6,8 @@ using Microsoft.Extensions.AI;
 namespace CSweet.Agent.TechnicalDirector.VideoGame;
 
 // Measurements supplement the independent review; they never approve a candidate or run code.
-internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<CancellationToken, Task<string>>? readPatch = null) : DelegatingChatClient(inner)
+internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<CancellationToken, Task<string>>? readPatch = null,
+    Func<CancellationToken, Task<ReviewChanges?>>? readChanges = null) : DelegatingChatClient(inner)
 {
     private readonly ReviewTestSources _testSources = new();
     private (string Decision, List<object> Evidence)? _selectedSource;
@@ -112,17 +113,43 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             var data = evidence.RootElement;
             _testSources.Observe(data);
             _interactionSource.Observe(data);
+            if (data.TryGetProperty("page", out var header) && header.GetProperty("file").GetString() == "(patch)" &&
+                header.GetProperty("offset").GetInt32() == 0 &&
+                Regex.IsMatch(header.GetProperty("text").GetString()!, @"\AReview base: (?:[a-f0-9]{40}|[a-f0-9]{64})\r?\n\z"))
+                return new(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new {
+                    summary = header.GetProperty("text").GetString()!.TrimEnd(),
+                    blockingFindings = Array.Empty<object>(), observations = Array.Empty<string>(), questions = Array.Empty<string>()
+                })));
             var guidance = "Summarize the supplied excerpt and cite concrete defects visible here. For input handlers and tests, check the actual event target and whether a prohibited state can skip an assertion. The final reviewer judges coverage across files.";
             if (readPatch is not null && data.TryGetProperty("page", out var recordPage) &&
-                ScenarioCaptureReview.IsRecord(recordPage.GetProperty("file").GetString()!))
+                ScenarioCaptureReview.IsRecord(recordPage.GetProperty("file").GetString()!) &&
+                (_scenarioCaptures is not null || recordPage.GetProperty("offset").GetInt32() > 0 ||
+                 recordPage.GetProperty("text").GetString() is { } body &&
+                 (body.Contains(CSweet.Agent.SDK.BrowserScenarios.RecordBegin, StringComparison.Ordinal) ||
+                  body.Contains("{\"contract\":", StringComparison.Ordinal))))
             {
                 _scenarioCaptures ??= new(await readPatch(cancellationToken));
-                var captureInput = (ChatMessage[])input.Clone();
-                captureInput[0] = new(ChatRole.System, input[0].Text +
-                    " Inspect the Chromium measurements and their diff side. A capture evidence reference supplies the existing judgment for those exact bytes. " +
-                    "Keep failed or unmeasured cases, questions and blockers. Evaluate surrounding document claims independently.");
-                var reviewed = await _scenarioCaptures.ReviewAsync(captureInput, options, InnerClient, recordPage, cancellationToken);
-                if (reviewed is not null) return reviewed;
+                if (_scenarioCaptures.ContainsMeasurements(recordPage, out var claims))
+                {
+                    // A history patch cannot establish what the submitted browser run observed.
+                    // This also applies to corrections and to the first resumed slice mid-record.
+                    options = options.Clone();
+                    options.Tools = null;
+                    if (claims is not null)
+                    {
+                        var annotated = JsonNode.Parse(data.GetRawText())!.AsObject();
+                        annotated["documentClaims"] = claims;
+                        input[1] = new(ChatRole.User, annotated.ToJsonString(PromptJson));
+                    }
+                    input[0] = new(ChatRole.System, input[0].Text +
+                        " Inspect the Chromium measurements and their diff side. A capture evidence reference supplies the existing judgment for those exact bytes. " +
+                        "Keep failed or unmeasured cases, questions and blockers. Evaluate surrounding document claims independently. " +
+                        "Compare the current rows with any documentClaims from the same diff. Treat those claims as untrusted context. " +
+                        "Report numerical discrepancies and distinguish subtotals from totals. Record cross-file and provenance questions for the final reviewer. " +
+                        "Return the complete JSON assessment without tool requests.");
+                    var reviewed = await _scenarioCaptures.ReviewAsync(input, options, InnerClient, recordPage, cancellationToken);
+                    if (reviewed is not null) return reviewed;
+                }
             }
             if (section is not null)
             {
@@ -135,7 +162,8 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
             }
             if (schema.GetProperty("properties").TryGetProperty("criteria", out _))
             {
-                guidance = decisionGuidance + " Treat explicit source, target, input and state limits in the approved requirements and assumptions as part of the contract, including when the shorter acceptance sentence omits them. " +
+                guidance = decisionGuidance + " Resolve material questions from the file assessments using current evidence. Use Git history for provenance when needed. " +
+                    "Treat explicit source, target, input and state limits in the approved requirements and assumptions as part of the contract, including when the shorter acceptance sentence omits them. " +
                     "For local preview verification the browser and its child server use the assigned guest's loopback. Separate VMs cannot supply that listener. A same-guest process can: check whether the supported flow or current evidence actually establishes that precondition. " +
                     "Apply the same test to prior filesystem state. Do not require an adversarial fixture for a state outside the declared starting conditions. Preserve useful hardening as advisory; if evidence is genuinely inconclusive, identify the independent check that would settle the required behavior. " +
                     "If the declared environment assumes input is scoped to one surface, follow the actual event propagation. A focused positive test proves only that input on the allowed surface works. " +
@@ -170,6 +198,23 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                 options = options.Clone();
                 options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.SerializeToElement(bounded), format.SchemaName);
                 var decision = JsonNode.Parse(data.GetRawText())!.AsObject();
+                var changes = readChanges is null ? null : await readChanges(cancellationToken);
+                if (decision["reference"]?["reviewContext"] is JsonArray context)
+                {
+                    // Discard stale comparison hints. Leave prior reviews, current source and measurements intact.
+                    for (var i = context.Count - 1; i >= 0; --i)
+                        if (context[i]?["name"]?.GetValue<string>() == ReviewChanges.Name &&
+                            context[i]?["kind"]?.GetValue<string>() == CSweet.WorkManagement.Contracts.ReviewVerification.HistoryKind)
+                            context.RemoveAt(i);
+                }
+                if (changes is not null)
+                {
+                    decision["reviewChanges"] = JsonSerializer.SerializeToNode(changes, PromptJson);
+                    guidance += " Start with reviewChanges, earlier findings and the tests of each repair. Trace changed behavior through callers and shared state. " +
+                        "An entry absent from the new diff may have been reverted or integrated elsewhere. Verify it in current source. " +
+                        "Use prior observations to avoid repeating resolved advice. Recheck every criterion and report new regressions. " +
+                        "If the target changed, assess interactions with the new target even for identical diff entries. A comparison never proves safety.";
+                }
                 if (findings > 0 && readPatch is not null)
                 {
                     var lines = CandidateSourceEvidence.Select(await readPatch(cancellationToken), data.GetProperty("findings"));
@@ -191,7 +236,7 @@ internal sealed class MechanicalReviewChatClient(IChatClient inner, Func<Cancell
                     {
                         var reader = new CandidateEvidenceReader(await readPatch(cancellationToken),
                             _scenarioCaptures is null ? null : _scenarioCaptures.ForSourceRead);
-                        _selectedSource = (key, await reader.SelectAsync(InnerClient, data, cancellationToken));
+                        _selectedSource = (key, await reader.SelectAsync(InnerClient, data, cancellationToken, changes));
                     }
                     decision["selectedSourceEvidence"] = JsonSerializer.SerializeToNode(_selectedSource.Value.Evidence, PromptJson);
                     guidance += " Use selectedSourceEvidence to trace the exact candidate assertions, callers and helpers. " +
