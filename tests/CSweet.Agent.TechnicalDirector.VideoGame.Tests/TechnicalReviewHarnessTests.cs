@@ -521,6 +521,11 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     if (Change == "verbose-notes") Assert.Equal(2, messages.Length);
                 }
                 else if (!prompt.TryGetProperty("candidateSourceIndex", out _)) Decisions++;
+                if (Change == "root-site" && Decisions > 0)
+                {
+                    Assert.Contains("supported entry point", r.GetRawText());
+                    Assert.Contains("Serve", r.GetRawText(), StringComparison.OrdinalIgnoreCase);
+                }
                 if (inference is not null) return await inference(r, ct);
                 if (Change == "game-over" && GameOverTurn(prompt, messages, r) is { } turn) return turn;
                 if (Change == "shared-capture-finding" && prompt.TryGetProperty("candidateSourceIndex", out _))
@@ -708,7 +713,7 @@ public sealed partial class TechnicalReviewHarnessTests(ITestOutputHelper output
                     evidenceOffsets = stillFaulty ? f.GetProperty("evidenceOffsets").EnumerateArray().Select(o => o.GetInt32()).ToArray() : [offset] }),
                 criteria = new[] { new { satisfied = receipt && !stillFaulty,
                     blockingFindingNumbers = stillFaulty && receipt ? new[] { 1 } : Array.Empty<int>(),
-                    evidence = !receipt ? "Missing candidate validation" : "Checked the event guard and current validation receipt.",
+                    evidence = !receipt ? "Missing candidate validation" : Change == "root-site" ? "The submitted module paints the canvas and Chromium measured a green pixel at the root." : "Checked the event guard and current validation receipt.",
                     evidenceOffsets = new[] { offset } } } };
         }
 
