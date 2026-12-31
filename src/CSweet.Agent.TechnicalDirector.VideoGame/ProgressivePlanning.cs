@@ -208,7 +208,7 @@ public sealed partial class SpecialistAgent
             messages = messages.Append(new ChatMessage(ChatRole.User, "Frozen shared technical constraints (project data): " +
                 JsonSerializer.Serialize(constraintCatalog.Select((text, index) => new { index, text }), PlanningJson))).ToArray();
             var assessment = await ReviewPlanningQuestionsAsync(scope, scopeKey, outlineDigest, request, context,
-                Generate, projectMessages, sources, direction.Directions, token);
+                Generate, sources, direction.Directions, token);
             if (assessment.Conflicts.Count > 0)
                 return AgentCoordinationTurnResult.Blocked("Current planning conflict requires resolution: " + string.Join("\n", assessment.Conflicts));
             bool? deliversRunnableBuild = null;
