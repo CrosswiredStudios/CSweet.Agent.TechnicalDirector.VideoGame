@@ -68,7 +68,8 @@ public sealed partial class SpecialistAgent
             JsonSerializer.Serialize(overlay.Directions, PlanningJson))], overlay.Directions);
     }
 
-    internal static void ValidateQuestionAssessment(PlanningQuestionAssessment assessment, int count, int approvedCount, int evidenceCount, int workCount)
+    internal static void ValidateQuestionAssessment(PlanningQuestionAssessment assessment, int count, int approvedCount, int evidenceCount, int workCount,
+        bool reviewingOpenQuestions = false)
     {
         if (assessment?.Questions is null || assessment.Questions.Count != count ||
             assessment.Questions.Any(x => x is null) ||
@@ -82,13 +83,20 @@ public sealed partial class SpecialistAgent
                 if (!valid) throw new InvalidOperationException($"Question {x.Index}: {correction}");
             }
 
-            Require(x.Disposition is "authority" or "follow-up" or "resolved" or "conflict",
-                "Use authority, follow-up, resolved or conflict.");
+            // A recorded direction can be acknowledged. Closing an open question needs a
+            // specific basis, independent of whether the next task can proceed.
+            Require(x.Disposition is "authority" or "follow-up" or "answered" or "conflict" ||
+                (!reviewingOpenQuestions && x.Disposition is "resolved" or "optional"),
+                "Choose follow-up for an outstanding commitment, authority for a decision needed now, " +
+                "conflict for incompatible requirements or answered for a supported answer." +
+                (reviewingOpenQuestions ? " An open decision cannot be dropped as optional." : " Optional requires an unrequested change."));
             Require(!string.IsNullOrWhiteSpace(x.Reason), "Give a nonblank reason.");
             Require(ValidIndexes(x.EvidenceIndexes, evidenceCount), "Supply unique evidenceIndexes from the evidence list.");
             Require(ValidIndexes(x.WorkIndexes, workCount), "Supply unique workIndexes from the work list.");
             Require(x.EvidenceWorkIndex is not int owner || x.Disposition == "follow-up" && x.WorkIndexes.Contains(owner),
                 "Only a follow-up can select an evidenceWorkIndex from its related workIndexes.");
+            if (x.Disposition is "answered" or "optional")
+                Require(x.EvidenceIndexes.Count > 0, "Cite the answer or the scope that excludes the proposed change.");
             if (x.Disposition == "follow-up")
             {
                 Require(!string.IsNullOrWhiteSpace(x.Check), "Provide a verifiable follow-up check.");
@@ -119,16 +127,22 @@ public sealed partial class SpecialistAgent
         var work = scope.Plan.DeliveryItems.ToArray();
         var key = "planning-questions:v2:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(scopeKey + ":" + outlineDigest + ":" + (request.ReviewDirectionsDigest ?? request.DirectionsDigest))));
+        var retained = await ReadProgressiveStateAsync<PlanningQuestionAssessment>(context, key, token);
+        if (questions.Length > 0 && retained?.Payload.Questions.Any(q => q.Disposition == "optional") == true)
+        {
+            key = "planning-questions:v3:" + key.Split(':')[^1];
+            retained = await ReadProgressiveStateAsync<PlanningQuestionAssessment>(context, key, token);
+        }
         void Validate(PlanningQuestionAssessment assessment)
         {
-            ValidateQuestionAssessment(assessment, reviewItems.Length, sources.Count, evidence.Length, work.Length);
+            ValidateQuestionAssessment(assessment, reviewItems.Length, sources.Count, evidence.Length, work.Length,
+                reviewingOpenQuestions: questions.Length > 0 && retained is null);
             if (questions.Length == 0 && assessment.Questions.Any(x => x.Disposition == "authority"))
-                throw new InvalidOperationException("There is no existing authority question. Classify the recorded direction as resolved, a follow-up, or a current conflict with distinct evidence.");
+                throw new InvalidOperationException("There is no existing authority question. Classify the recorded direction using its evidence or identify the remaining follow-up or conflict.");
             if (assessment.Questions.Any(x => x.Disposition == "conflict" &&
                 x.EvidenceIndexes.Select(i => evidence[i].Text.Trim()).Distinct(StringComparer.Ordinal).Count() < 2))
                 throw new InvalidOperationException("Cite two distinct pieces of evidence for a current conflict.");
         }
-        var retained = await ReadProgressiveStateAsync<PlanningQuestionAssessment>(context, key, token);
         var result = retained?.Payload ?? await ReadPlanningPageAsync<PlanningQuestionAssessment>(generate, messages,
             "planning question review",
             """
@@ -137,16 +151,23 @@ public sealed partial class SpecialistAgent
             A conflict means the next approved step cannot proceed. Cite the approved requirement and a distinct incompatible binding
             requirement, observed fact, or explicit direction to change it. Identify the work that cannot proceed and why. A conditional
             warning, possible future change, or planned experiment is not evidence that a conflict has occurred.
-            Use authority for a concrete decision reserved to management that is necessary now. Cite its basis and affected work.
-            Use follow-up for a verifiable open question or future concern that affects an approved requirement. Cite that basis
-            and specify the observation or deliverable that will answer it.
+            Decide separately whether the question still needs an answer and whether the next approved work must wait.
+            Use authority only if a reserved choice is necessary now. Cite its basis and identify the current action it prevents.
+            Use follow-up for an outstanding commitment, pending approval or future choice, even when independent work can
+            proceed. A record of who will decide or when they will decide leaves the choice open. Cite its basis and specify
+            the observation or deliverable that will answer it.
             workIndexes identify related work for tracking. For a follow-up select one evidenceWorkIndex from that list
             only when its own approved deliverable produces the actual answer. Use null for a future approval, a
             management decision or another deliverable with no current producer. Documenting a pending gate or
             providing inputs for a future decision cannot satisfy it. An unassigned check stays with the manager.
-            Use resolved when the accepted sources already answer the question or it concerns optional changes with no action under the current plan.
+            Use answered only when cited evidence supplies the answer to the question. Explain what it establishes.
+            An open decision is already tracked. Deferring its implementation does not answer it. Preserve the
+            follow-up even if no current deliverable can supply the answer. A documented withdrawal counts as
+            an answer only when the cited evidence actually withdraws the obligation.
             Cite only supplied indexes. Do not invent evidence, assign authority, change scope or treat a proposal as approval.
             """ +
+            (questions.Length > 0 ? " These are open decisions. Optional is unavailable." :
+                " These are new directions. Optional is available only for unrequested scope with no commitment.") +
             " Project data: " + JsonSerializer.Serialize(new {
                 questions = reviewItems.Select((question, index) => new { index, question }),
                 evidence = evidence.Select((item, index) => new { index, item.Kind, item.Text }),

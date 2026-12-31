@@ -7,6 +7,16 @@ namespace CSweet.Agent.TechnicalDirector.VideoGame.Tests;
 
 public sealed partial class ProgressivePlanningTests
 {
+    [Fact, Trait("Category","AgentHarness")]
+    public void Deferral_cannot_silently_retire_an_open_decision()
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","deferred-optional-review.json"));
+        var reply = JsonSerializer.Deserialize<SpecialistAgent.PlanningQuestionAssessment>(json,Web)!;
+        Assert.Throws<InvalidOperationException>(() =>
+            SpecialistAgent.ValidateQuestionAssessment(reply,2,1,1,1,reviewingOpenQuestions:true));
+        SpecialistAgent.ValidateQuestionAssessment(reply,2,1,1,1,reviewingOpenQuestions:false);
+    }
+
     [LocalReviewFact]
     public Task Live_Neon_research_separates_runnable_evidence_and_replays_the_same_slices() => CheckResearchAsync(true);
 
@@ -59,6 +69,19 @@ public sealed partial class ProgressivePlanningTests
         }
         await CheckAsync();
         Assert.Equal(calls, client.Calls);
+    }
+
+    [Fact, Trait("Category", "AgentHarness")]
+    public void Deferred_choice_needs_a_closure_basis_on_new_review_but_retained_results_still_replay()
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "deferred-question-review.json"));
+        var review = JsonSerializer.Deserialize<SpecialistAgent.PlanningQuestionAssessment>(json, Web)!;
+        SpecialistAgent.ValidateQuestionAssessment(review, 2, 1, 1, 1);
+        Assert.Throws<InvalidOperationException>(() =>
+            SpecialistAgent.ValidateQuestionAssessment(review, 2, 1, 1, 1, reviewingOpenQuestions: true));
+        var second = review.Questions[1] with { Disposition = "answered", EvidenceIndexes = [] };
+        Assert.Throws<InvalidOperationException>(() =>
+            SpecialistAgent.ValidateQuestionAssessment(new([review.Questions[0], second]), 2, 1, 1, 1, true));
     }
 
     [Fact]
@@ -117,7 +140,7 @@ public sealed partial class ProgressivePlanningTests
         var runtime = StateRuntime(states); var client = new Client();
         client.Responses.Enqueue(JsonSerializer.Serialize(new SpecialistAgent.PlanningQuestionAssessment([
             new(0, "follow-up", "Measure the implementation parameter.", [0], [1], "Record a measurement in the spike." + new string('x', 601)),
-            new(1, amendment ? "conflict" : "resolved", new string('x', reasonLength), amendment ? [0, 2] : [2], [1])]), Web));
+            new(1, amendment ? "conflict" : "answered", new string('x', reasonLength), amendment ? [0, 2] : [2], [1])]), Web));
         var request = new SpecialistAgent.ProgressivePlanningRequest("Direction", directions, key, digest, ReviewDirectionsDigest: reviewed, ManagerDirections: managerDirections);
         var result = await new SpecialistAgent().GenerateProgressivePlanningAsync(runtime.CreateContext(), client,
             [new(ChatRole.User, "Authenticated direction: keep the idle treatment within accepted scope.")],

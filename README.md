@@ -1,4 +1,6 @@
-# Technical Director 6.29.0
+# Technical Director 6.29.3
+
+[Version 6.29.3](releases/6.29.3.md) Return an explicit recommendation for scoped retries with SDK 5.83.0.
 
 [Version 6.29.0](releases/6.29.0.md) Reconcile returned findings with SDK 5.79.0. Identify the work and evidence each increment owns.
 
@@ -125,7 +127,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.29.0`
+- Version: `6.29.3`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
