@@ -1,4 +1,6 @@
-# Technical Director 6.30.2
+# Technical Director 6.30.3
+
+[Version 6.30.3](releases/6.30.3.md) repairs disputed fields without regenerating other assignments.
 
 [Version 6.30.2](releases/6.30.2.md) Review the delivered entry point and distinguish required build outputs from optional methods.
 
@@ -129,7 +131,7 @@ After upgrading an already blocked review, request a ticket retry to run a new a
 ## Contract
 
 - Package ID: `com.csweet.video-game-technical-director`
-- Version: `6.30.2`
+- Version: `6.30.3`
 
 Technical handoffs declare deterministic prerequisite task keys in `engineeringPrerequisiteKeys`.
 Producer 4.0.14 uses this declaration for bounded estimates and QA readiness without answering open
